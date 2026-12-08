@@ -77,6 +77,14 @@ def test_roundtrip_plaintext_multichunk():
     assert len(msgs) == 1
 
 
+def test_plaintext_reply_with_overstated_length():
+    # Real Pro 2 AUTH_PAIR_REPLY: header says 52 (0x34) but only 48 bytes follow.
+    payload = os.urandom(48)
+    frame = HEADER.pack(0xF5, 52, 0xFFFF, 1, 1, 0x0048) + payload
+    [msg] = FrameDecoder().feed(frame)
+    assert msg.cmd is Cmd.AUTH_PAIR_REPLY and msg.payload == payload
+
+
 def test_frame_split_across_notifications():
     [frame] = encode(Cmd.STRESS, os.urandom(100), key=KEY)
     dec = FrameDecoder(KEY)

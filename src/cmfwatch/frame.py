@@ -123,10 +123,14 @@ class FrameDecoder:
             if len(self._buf) < HEADER.size:
                 break
             _, length, cmd1, count, index, cmd2 = HEADER.unpack_from(self._buf)
-            if len(self._buf) < HEADER.size + length:
+            # Quirk (confirmed on a Pro 2): plaintext replies declare len = payload + 4 (a CRC)
+            # but omit the CRC. Gadgetbridge only checks len against the bytes after the
+            # 3-byte prefix, which tolerates that; we use the same rule.
+            if len(self._buf) < 3 + length:
                 break  # wait for the rest of this frame
-            body = bytes(self._buf[HEADER.size:HEADER.size + length])
-            del self._buf[:HEADER.size + length]
+            end = min(HEADER.size + length, len(self._buf))
+            body = bytes(self._buf[HEADER.size:end])
+            del self._buf[:end]
             msg = self._frame(cmd1, cmd2, count, index, body)
             if msg is not None:
                 out.append(msg)
@@ -147,8 +151,8 @@ class FrameDecoder:
             except ValueError:
                 log.error("decrypt failed for %04x/%04x (wrong key?)", cmd1, cmd2)
                 self._chunks.pop(codes, None)
-                # Gadgetbridge still reports AUTH_FAILED when its payload won't decrypt.
-                return Message(cmd, cmd1, cmd2, b"") if cmd is Cmd.AUTH_FAILED else None
+                # AUTH_FAILED arrives in plaintext; on a Pro 2 the body was ASCII "restar" ("restart").
+                return Message(cmd, cmd1, cmd2, body) if cmd is Cmd.AUTH_FAILED else None
             chunk, crc = plain[:-4], plain[-4:]
             if crc32_le(chunk) != crc:
                 log.error("CRC mismatch for %04x/%04x", cmd1, cmd2)

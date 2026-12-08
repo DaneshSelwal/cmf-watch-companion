@@ -54,6 +54,40 @@ Header is big-endian, 11 bytes. Max frame = MTU − 3 (244 at MTU 247).
 3. Session key = `SHA256(nonce||K1)[:16]`.
 4. `AUTHENTICATED_CONFIRM_REQUEST` = `A5` → `AUTHENTICATED_CONFIRM_REPLY`. `AUTH_FAILED` = wrong key.
 
+**Observed on our Pro 2 (2026-12-08, laptop pairing):**
+- Writes must be *write-without-response* (Android's default); with-response writes on `fff2` get no reply.
+- `AUTH_PAIR_REPLY` header declares len 52 but carries 48 bytes (no CRC). R2 signature verifies.
+- In the same connection, `AUTH_PHONE_NAME` (encrypted with the new K1) gets **no reply**.
+- On a new connection the watch sends `AUTH_FAILED` with plaintext body `72 65 73 74 61 72` = `"restar"`
+  (likely "restart"). A watch reboot did not change this.
+- 7 K1 derivation variants (incl. Gadgetbridge's, swapped order, other hash half, MD5, raw S)
+  all get the identical instant `AUTH_FAILED "restar"`. Confirmed by the capture below: the
+  watch is still bound to Nothing X and did not commit our binding.
+
+**Nothing X 3.10.5 capture (HCI snoop, 2026-12-08, Nothing Phone (1), Android 15):**
+- Nothing X auth = exactly the Gadgetbridge flow: `AUTH_PHONE_NAME → AUTH_WATCH_MAC → AUTH_NONCE_REQUEST →
+  AUTH_NONCE_REPLY → AUTHENTICATED_CONFIRM_REQUEST → REPLY`, ~0.2 s. Writes are WRITE_CMD (no response)
+  to handle 0x0038 (`fff2`), notifications on 0x003a (`fff1`). Watch requests MTU 247.
+- So the watch stayed bound to Nothing X's K1; our laptop pairing (above) was never committed.
+- Then: `TIME`, `WEATHER_SET_1`, `GPS_COORDS`, `TRIGGER_SYNC`, `SERIAL_NUMBER_GET`, settings, and
+  `ACTIVITY_FETCH_1/2` with the same ACK pattern as Gadgetbridge.
+- Command codes Gadgetbridge doesn't know (phone→watch / watch→phone pairs look like `9xxx`/`axxx`):
+  `ffff/8051`↔`0051`, `9055`↔`a055`, `9072`↔`a072`, `9073`↔`a073`, `9076`↔`a076`, `9079`↔`a079`,
+  `908a`↔`a08a`, `908b`↔`a08b`, plus `a067`, `a068`, `a06a`, `0095/0001`↔`0095/0003`, `00dc/0002`,
+  `005e/0003`, `005f/0003` (likely "get" replies for goals / time format). Bodies still encrypted.
+
+**Getting the key while bound to Nothing X (works, 2026-12-08):** enable Android's Bluetooth HCI snoop
+log, unpair + re-pair the watch in Nothing X, pull `adb bugreport`, then
+`tools/key_from_snoop.py`. R1/R2 are plaintext in `AUTH_PAIR_REQUEST/REPLY`; S comes from
+`AT GETSECRET`; K1 = SHA256(R1‖R2‖S)[:16] is verified by decrypting the following auth frames.
+Laptop auth with that K1 confirmed on firmware 1.0.0.73.
+
+Request payloads seen from Nothing X (decrypted): `FIRMWARE_VERSION_GET a5`, `SERIAL_NUMBER_GET 00`,
+`TRIGGER_SYNC 00`, `ACTIVITY_FETCH_1/2 a5`. `SERIAL_NUMBER_RET` = len byte (0x10) + 16 chars.
+
+> **Hazard (Gadgetbridge docs, Pro 2):** setting the watch time to the *past* crashes the watch
+> and may cause a factory reset. Never send a `TIME` earlier than the watch's current time.
+
 Then GB sends `TIME` (`>ii`: unix seconds, UTC offset in **ms**, big-endian), `FIRMWARE_VERSION_GET`, `SERIAL_NUMBER_GET`.
 
 ## Fetching recorded data (GB)
