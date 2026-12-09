@@ -32,6 +32,7 @@
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <package android:name="com.anthropic.claude" />
     </queries>
 
     <uses-feature

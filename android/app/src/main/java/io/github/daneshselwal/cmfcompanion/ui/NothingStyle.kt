@@ -208,10 +208,17 @@ fun DialGallery(faces: List<Pair<String, ImageBitmap?>>, currentName: String?, o
                     val ring = if (name == currentName) Palette.Accent else Palette.Line
                     Box(Modifier.size(88.dp).clip(CircleShape).border(2.dp, ring, CircleShape).background(Palette.CardHi), contentAlignment = Alignment.Center) {
                         if (img != null) Image(img, name, Modifier.fillMaxSize().padding(3.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                        else Text(name.take(1), color = Palette.Dim, fontSize = 22.sp)
+                        // A face the watch shipped with (no picture to show): a small black dial with the time
+                        else Box(Modifier.fillMaxSize().padding(3.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(0xFF111111)), contentAlignment = Alignment.Center) {
+                            Text(
+                                java.time.LocalTime.now().let { "%02d:%02d".format(it.hour, it.minute) },
+                                color = androidx.compose.ui.graphics.Color.White, fontSize = 18.sp,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(name, fontSize = 11.sp, color = Palette.Dim, maxLines = 1, textAlign = TextAlign.Center)
+                    Text(if (name.startsWith("Watch face #")) "Built-in" else name, fontSize = 11.sp, color = Palette.Dim, maxLines = 1, textAlign = TextAlign.Center)
                 }
             }
         }

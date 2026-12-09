@@ -298,7 +298,10 @@ private fun rememberFacePreviews(): Map<String, androidx.compose.ui.graphics.Ima
                 val img = ctx.assets.open("faces/${f.removeSuffix(".bin")}.png").use { android.graphics.BitmapFactory.decodeStream(it).asImageBitmap() }
                 name to img
             }.getOrNull()
-        }.toMap()
+        }.flatMap { (n, img) ->
+            // "Claude Sun 2" also covers "Claude Sun" (each new build gets a new name so the watch reloads it)
+            listOf(n to img, n.replace(Regex(" \\d+$"), "") to img)
+        }.reversed().toMap()
     }
 }
 
