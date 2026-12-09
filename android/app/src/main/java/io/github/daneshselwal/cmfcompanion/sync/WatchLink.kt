@@ -153,6 +153,7 @@ object WatchLink {
         val hex = p.joinToString("") { "%02x".format(it) }
         WatchSettings(app).faceListHex = hex
         io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(p)?.let {
+            WatchSettings(app).watchFaceIds = it.ids
             AppLog.add("watch faces listed: ${it.count} of capacity ${it.capacity}, ids ${it.ids}")
         }
     }

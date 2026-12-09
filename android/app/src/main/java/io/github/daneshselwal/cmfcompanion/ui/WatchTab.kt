@@ -307,21 +307,27 @@ private fun FacesPage(vm: WatchViewModel) {
             f to preview
         }
     }
+    val onWatch = vm.facesOnWatch()
+    var confirmDelete by remember { mutableStateOf<WatchViewModel.FaceOnWatch?>(null) }
     Panel {
-        SectionTitle("On your watch")
-        val list = remember(vm.settings.faceListHex) {
-            vm.settings.faceListHex.takeIf { it.length >= 8 }?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
-                ?.let { io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(it) }
+        SectionTitle("Faces on your watch")
+        if (onWatch.isEmpty()) {
+            Text("The list arrives when the watch connects. Open this page again after it connects.", color = Palette.Dim, fontSize = 13.sp)
         }
-        val ours = vm.settings.installedFaces.size
-        if (list == null) {
-            Text("The watch hasn't sent its face list yet. It does when it connects.", color = Palette.Dim, fontSize = 13.sp)
-        } else {
-            Text("${list.count} faces from the watch/Nothing X + $ours added by this app. The watch holds about 6.", fontSize = 13.sp)
-            if (list.count + ours >= 6) {
-                Text("The watch looks full: a new face will be refused. Delete one first, on the watch (press and hold the face) or below.", color = Palette.Accent, fontSize = 13.sp)
+        onWatch.forEach { f ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(f.name + if (f.id == vm.settings.lastFaceId) "  · current" else "", fontWeight = FontWeight.Medium)
+                    Text(if (f.ours) "Added by this app" else "From the watch / Nothing X", color = Palette.Dim, fontSize = 12.sp)
+                }
+                if (f.deletable) TextButton(enabled = !vm.busy && vm.faceProgress == null, onClick = { confirmDelete = f }) { Text("Delete") }
             }
         }
+        Text(
+            "The watch only reports face ids, not pictures. Faces added by other phones or apps may be missing here. It holds about 6 faces; " +
+                "when you install, you choose which one to replace.",
+            color = Palette.Dim, fontSize = 12.sp,
+        )
     }
     if (faces.isNotEmpty()) {
         Panel {
@@ -361,36 +367,54 @@ private fun FacesPage(vm: WatchViewModel) {
         }
         error?.let { Text(it, color = Palette.Heart, fontSize = 13.sp) }
     }
-    val installed = vm.settings.installedFaces
-    if (installed.isNotEmpty()) {
-        Panel {
-            SectionTitle("Installed from this app")
-            installed.keys.sorted().forEach { name ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, Modifier.weight(1f))
-                    TextButton(enabled = !vm.busy, onClick = { vm.deleteWatchface(name) }) { Text("Delete") }
-                }
-            }
-            Text("The watch holds about 6 faces. Delete one here to free a slot.", color = Palette.Dim, fontSize = 12.sp)
-        }
-    }
     pending?.let { bytes ->
         val face = io.github.daneshselwal.cmfcompanion.protocol.Features.checkWatchface(bytes)
+        val choices = onWatch.filter { it.deletable && (face == null || it.id != face.id.toLong()) }
+        var replace by remember(bytes) {
+            mutableStateOf(choices.firstOrNull { it.id == vm.settings.lastFaceId }?.id)
+        }
         AlertDialog(
             onDismissRequest = { pending = null },
             title = { Text(if (face != null) "Install \"${face.name}\"?" else "Not a watch face") },
             text = {
-                Text(
-                    if (face != null) "${bytes.size / 1024} KB. The watch stores it as a new face and switches to it. Takes a minute or two: keep the watch next to the phone and charged above 30%. " +
-                        "Community-made faces are not from Nothing; a broken one could stop the watch screen from loading."
-                    else "This file failed the watch-face checks, so it will not be sent.",
-                )
+                if (face == null) Text("This file failed the watch-face checks, so it will not be sent.")
+                else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("${bytes.size / 1024} KB. Takes a minute or two; keep the watch next to the phone.", fontSize = 13.sp)
+                    Text("Replace which face?", fontWeight = FontWeight.Medium)
+                    choices.forEach { f ->
+                        Row(Modifier.fillMaxWidth().clickable { replace = f.id }, verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(replace == f.id, { replace = f.id })
+                            Text(f.name + if (f.id == vm.settings.lastFaceId) " (current)" else "", fontSize = 14.sp)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().clickable { replace = null }, verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(replace == null, { replace = null })
+                        Text("Don't replace: add as a new face (needs a free slot)", fontSize = 14.sp)
+                    }
+                    if (replace != null && choices.firstOrNull { it.id == replace }?.ours == false) {
+                        Text("That face came with the watch or Nothing X. This app can't put it back after it's deleted.", color = Palette.Accent, fontSize = 12.sp)
+                    }
+                }
             },
             confirmButton = {
-                if (face != null) TextButton(onClick = { error = vm.uploadWatchface(bytes); pending = null }) { Text("Install") }
+                if (face != null) TextButton(onClick = { error = vm.uploadWatchface(bytes, replace); pending = null }) { Text(if (replace != null) "Replace" else "Install") }
                 else TextButton(onClick = { pending = null }) { Text("OK") }
             },
             dismissButton = { if (face != null) TextButton(onClick = { pending = null }) { Text("Cancel") } },
+        )
+    }
+    confirmDelete?.let { f ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Delete \"${f.name}\" from the watch?") },
+            text = {
+                Text(
+                    if (f.ours) "You can install it again from this page any time."
+                    else "This face came with the watch or Nothing X. This app can't put it back after it's deleted.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.deleteFace(f); confirmDelete = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
         )
     }
 }

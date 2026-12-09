@@ -127,29 +127,75 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
-    /** Validate and install a watch-face file. Returns an error message for an invalid file. */
-    fun uploadWatchface(bytes: ByteArray): String? {
+    /** One face on the watch: ours (with a name) or one the watch listed (built-in / Nothing X). */
+    data class FaceOnWatch(val id: Long, val name: String, val ours: Boolean) {
+        /** Ids 1..6 are firmware built-ins (special-cased by the firmware); never delete them. */
+        val deletable get() = ours || id > 6
+    }
+
+    fun facesOnWatch(): List<FaceOnWatch> {
+        val ours = settings.installedFaces.map { (n, id) -> FaceOnWatch(id.toLong(), n, true) }
+        val ourIds = ours.map { it.id }.toSet()
+        return ours + settings.watchFaceIds.filter { it !in ourIds }.map { FaceOnWatch(it, "Watch face #$it", false) }
+    }
+
+    /** A file to send as filler when deleting (the watch ignores the content but runs the transfer). */
+    private fun fillerFor(id: Long, fallback: ByteArray?): ByteArray {
+        val app = getApplication<Application>()
+        java.io.File(app.filesDir, "faces/$id.bin").takeIf { it.exists() }?.let { return it.readBytes() }
+        fallback?.let { return it }
+        val asset = app.assets.list("faces")?.firstOrNull { it.endsWith(".bin") } ?: error("no file to send")
+        return app.assets.open("faces/$asset").use { it.readBytes() }
+    }
+
+    /** Delete face [id] on an open link. Returns true if the watch removed it (or it was already gone). */
+    private suspend fun deleteOnLink(c: io.github.daneshselwal.cmfcompanion.ble.WatchConnection, id: Long, filler: ByteArray?): Boolean {
+        val code = c.installWatchface(fillerFor(id, filler), newId = 0, oldId = id.toInt()) {}
+        AppLog.add("face delete id $id finished with code $code")
+        val ours = settings.installedFaces.entries.firstOrNull { it.value.toLong() == id }
+        if (code == 1 || (code == 0x0A && ours != null)) {
+            change(false) {
+                installedFaces = installedFaces.filterValues { it.toLong() != id }
+                watchFaceIds = watchFaceIds - id
+                if (lastFaceId == id) lastFaceId = 0
+            }
+            java.io.File(getApplication<Application>().filesDir, "faces/$id.bin").delete()
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Validate and install a watch-face file. With [replaceId], that face is deleted first (the
+     * watch has no "replace": delete + add is the reliable way). Returns an error for an invalid file.
+     */
+    fun uploadWatchface(bytes: ByteArray, replaceId: Long? = null): String? {
         val face = Features.checkWatchface(bytes) ?: return "This isn't a CMF watch-face file (checks failed), so nothing was sent."
         run("Watch face \"${face.name}\"") {
             faceProgress = 0
             try {
                 val dir = java.io.File(getApplication<Application>().filesDir, "faces").apply { mkdirs() }
                 WatchLink.use { c ->
+                    AppLog.add("face upload: \"${face.name}\" id ${face.id}, ${bytes.size} B, replace $replaceId; watch list ${settings.watchFaceIds}, app-installed ${settings.installedFaces}")
+                    if (replaceId != null && replaceId != face.id.toLong()) {
+                        status = "Removing the old face…"
+                        if (!deleteOnLink(c, replaceId, null)) error("the watch didn't remove face #$replaceId, so nothing new was added")
+                    }
                     // The watch refuses a face with an id it already has: remove our old copy first.
                     if (face.name in settings.installedFaces) {
-                        AppLog.add("removing the old \"${face.name}\" first")
-                        val old = java.io.File(dir, "${face.id}.bin").takeIf { it.exists() }?.readBytes() ?: bytes
-                        c.installWatchface(old, newId = 0, oldId = face.id) {}
-                        change(false) { installedFaces = installedFaces - face.name }
+                        status = "Removing the old copy…"
+                        deleteOnLink(c, face.id.toLong(), bytes)
                     }
-                    AppLog.add("face upload: \"${face.name}\" id ${face.id}, ${bytes.size} B; watch list ${settings.faceListHex.ifEmpty { "unknown" }}, app-installed ${settings.installedFaces}")
+                    status = "Sending the new face…"
                     val code = c.installWatchface(bytes, newId = face.id) { p -> faceProgress = p }
                     AppLog.add("face upload finished with code $code")
-                    WatchLink.rememberFaceList(c)
-                    if (code == 0x0A) error("the watch kept the file but did not add it. Usually all face slots are full: delete a face on the watch (press and hold the face → delete) or here, then try again")
+                    if (code == 0x0A) error("the watch kept the file but did not add it. Usually all face slots are full: replace a face instead")
                     if (code != 1) error("watch reported failure (code $code)")
                     java.io.File(dir, "${face.id}.bin").writeBytes(bytes)
-                    change(false) { installedFaces = installedFaces + (face.name to face.id) }
+                    change(false) {
+                        installedFaces = installedFaces + (face.name to face.id)
+                        lastFaceId = face.id.toLong()
+                    }
                     resultMessage = "\"${face.name}\" installed. If the watch still shows the old face, press and hold the watch face and pick it."
                 }
             } finally {
@@ -160,17 +206,12 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    fun deleteWatchface(name: String) {
-        val id = settings.installedFaces[name] ?: return
-        run("Delete \"$name\"") {
-            val f = java.io.File(getApplication<Application>().filesDir, "faces/$id.bin")
-            val bytes = if (f.exists()) f.readBytes() else error("the original file is gone; can't delete from the app")
-            val code = WatchLink.use { it.installWatchface(bytes, newId = 0, oldId = id) {} }
-            AppLog.add("face delete \"$name\" id $id finished with code $code")
-            if (code == 0x0A) resultMessage = "\"$name\" was not on the watch any more; removed it from the list"
-            else if (code != 1) error("watch said code $code")
-            f.delete()
-            change(false) { installedFaces = installedFaces - name }
+    fun deleteFace(f: FaceOnWatch) {
+        if (!f.deletable) return
+        run("Delete \"${f.name}\"") {
+            val ok = WatchLink.use { deleteOnLink(it, f.id, null) }
+            if (!ok) error("the watch didn't remove it (it may already be gone; reconnect to refresh the list)")
+            resultMessage = "\"${f.name}\" removed from the watch"
             null
         }
     }

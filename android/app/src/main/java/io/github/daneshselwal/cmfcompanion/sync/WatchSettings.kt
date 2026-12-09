@@ -90,6 +90,14 @@ class WatchSettings(context: Context) {
     /** Last 0xA055 list from the watch, as hex ("" if never seen). */
     var faceListHex: String get() = p.getString("faceListHex", "") ?: ""; set(v) = put("faceListHex", v, false)
 
+    /** Face ids the watch listed in its last 0xA055 (built-in and Nothing X faces; not ones added from a phone). */
+    var watchFaceIds: List<Long>
+        get() = (p.getString("watchFaceIds", "") ?: "").split(',').mapNotNull { it.trim().toLongOrNull() }
+        set(v) { p.edit().putString("watchFaceIds", v.joinToString(",")).apply() }
+
+    /** Id of the face this app installed most recently (the one the watch switched to). */
+    var lastFaceId: Long get() = p.getLong("lastFaceId", 0); set(v) { p.edit().putLong("lastFaceId", v).apply() }
+
     var installedFaces: Map<String, Int>
         get() = runCatching {
             val o = JSONObject(p.getString("faces", "{}"))
