@@ -297,7 +297,7 @@ def build(template: bytes):
     # image widget driven by the seconds value (like the weekday picture): 60 crops, one per second.
     box = (50, 200, 240, 392)
     ticks = [add(day_frame(sec % TYPING_FRAMES).crop(box)) for sec in range(60)]
-    tick = image_widget(box[0], box[1], bytes(9) + bytes([0x12, 0]) + (60).to_bytes(3, "little"), ticks)
+    tick = image_widget(box[0], box[1], bytes(9) + bytes([0x13, 0]) + (60).to_bytes(3, "little"), ticks)
     if os.environ.get("BARE"):
         # Test layout copied from Prismatic Time: the animation is the first layer, no condition,
         # no background picture under it, placed at y=1 with h=464 exactly as Nothing does.
