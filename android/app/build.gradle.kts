@@ -66,7 +66,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     implementation("androidx.work:work-runtime-ktx:2.10.0")
-    implementation("androidx.health.connect:connect-client:1.1.0-alpha12"  // newest that builds with compileSdk 35 / AGP 8.7)
+    // Newest Health Connect client that builds with compileSdk 35 / AGP 8.7 (1.1.0 needs 36 / 8.9).
+    implementation("androidx.health.connect:connect-client:1.1.0-alpha12")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
