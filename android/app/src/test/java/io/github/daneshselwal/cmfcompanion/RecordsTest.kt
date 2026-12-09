@@ -1,5 +1,6 @@
 package io.github.daneshselwal.cmfcompanion
 
+import io.github.daneshselwal.cmfcompanion.protocol.BatteryInfo
 import io.github.daneshselwal.cmfcompanion.protocol.Cmd
 import io.github.daneshselwal.cmfcompanion.records.ActivitySample
 import io.github.daneshselwal.cmfcompanion.records.HeartRateSample
@@ -54,6 +55,13 @@ class RecordsTest {
     }
 
     @Test fun nonRecordIgnored() = assertNull(Records.parse(Cmd.FIRMWARE_VERSION_RET, byteArrayOf(1)))
+
+    /** BATTERY payload pushed by the real watch to Nothing X (capture 2026-12-08). */
+    @Test fun batteryRealCapture() = assertEquals(BatteryInfo(100, false), BatteryInfo.parse(hex("6400")))
+
+    @Test fun batteryCharging() = assertEquals(BatteryInfo(57, true), BatteryInfo.parse(hex("3901")))
+
+    @Test fun batteryEmpty() = assertNull(BatteryInfo.parse(ByteArray(0)))
 
     private fun hex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }

@@ -138,7 +138,7 @@ fun WatchScreen(vm: WatchViewModel = viewModel()) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 InfoRow("Watch", vm.watchName ?: "—")
-                InfoRow("Battery", vm.battery?.let { "$it%" } ?: "—")
+                InfoRow("Battery", vm.battery?.let { "$it%" + if (vm.charging) " (charging)" else "" } ?: "—")
                 InfoRow("Firmware", vm.firmware ?: "—")
                 InfoRow("Key", vm.keyFingerprint?.let { "loaded ($it)" } ?: "missing")
             }

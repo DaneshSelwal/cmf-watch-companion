@@ -29,6 +29,8 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var battery by mutableStateOf<Int?>(null)
         private set
+    var charging by mutableStateOf(false)
+        private set
     var firmware by mutableStateOf<String?>(null)
         private set
     val logLines = mutableStateListOf<String>()
@@ -91,9 +93,11 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
                 conn.connect(device)
                 status = "Authenticating…"
                 conn.authenticate(k1)
-                battery = conn.batteryLevel()
                 firmware = conn.firmwareVersion()
-                log("battery $battery%, firmware $firmware")
+                val b = conn.battery()
+                battery = b?.level
+                charging = b?.charging == true
+                log("battery ${b?.level ?: "unknown"}%, firmware $firmware")
                 block(conn)
             } catch (e: Exception) {
                 status = "$label failed: ${e.message}"

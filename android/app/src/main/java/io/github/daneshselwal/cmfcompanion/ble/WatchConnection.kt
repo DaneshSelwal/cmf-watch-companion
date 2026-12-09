@@ -13,6 +13,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import io.github.daneshselwal.cmfcompanion.protocol.BatteryInfo
 import io.github.daneshselwal.cmfcompanion.protocol.Auth
 import io.github.daneshselwal.cmfcompanion.protocol.Cmd
 import io.github.daneshselwal.cmfcompanion.protocol.Frame
@@ -24,6 +25,7 @@ import io.github.daneshselwal.cmfcompanion.records.RecordException
 import io.github.daneshselwal.cmfcompanion.records.Records
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,6 +64,8 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     private val incoming = Channel<Message>(Channel.UNLIMITED)
     private val cmdDecoder = FrameDecoder(log = log)
     private val dataDecoder = FrameDecoder(log = log)
+    private val watchBattery = CompletableDeferred<BatteryInfo>()
+    private var latestBattery: BatteryInfo? = null
 
     private var key: ByteArray? = null
         set(value) {
@@ -94,7 +98,16 @@ class WatchConnection(private val context: Context, private val log: (String) ->
                 Uuids.DATA_READ -> dataDecoder
                 else -> return
             }
-            decoder.feed(value).forEach { incoming.trySend(it) }
+            decoder.feed(value).forEach { m ->
+                // The watch pushes BATTERY (level, charging) on its own; keep the latest, don't queue it.
+                if (m.cmd == Cmd.BATTERY) {
+                    BatteryInfo.parse(m.payload)?.let { b ->
+                        log("watch battery ${b.level}%${if (b.charging) ", charging" else ""}")
+                        watchBattery.complete(b)
+                        latestBattery = b
+                    }
+                } else incoming.trySend(m)
+            }
         }
 
         private fun done(status: Int, value: Any?) {
@@ -253,7 +266,22 @@ class WatchConnection(private val context: Context, private val log: (String) ->
         return records to since
     }
 
-    suspend fun batteryLevel(): Int {
+    /**
+     * Battery as the watch reports it in its own protocol (what Nothing X shows). Nothing X sends
+     * TRIGGER_SYNC (005c/0002, payload 00) and the watch answers with BATTERY (005c/0001).
+     * The standard GATT battery characteristic is only a fallback: on this watch it can be stale.
+     */
+    suspend fun battery(): BatteryInfo? {
+        latestBattery?.let { return it }
+        send(Cmd.TRIGGER_SYNC, byteArrayOf(0x00))
+        val b = withTimeoutOrNull(4_000) { watchBattery.await() }
+        if (b != null) return b
+        val gatt = runCatching { gattBatteryLevel() }.getOrNull()
+        log("no BATTERY reply from watch; standard Bluetooth value is ${gatt ?: "unavailable"}% (may be stale)")
+        return null
+    }
+
+    private suspend fun gattBatteryLevel(): Int {
         val c = characteristic(Uuids.BATTERY_SERVICE, Uuids.BATTERY_LEVEL)
         val v = op { gatt!!.readCharacteristic(c) } as ByteArray
         return v[0].toInt() and 0xFF
