@@ -19,7 +19,7 @@ import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
-/** Talks to the watch (read-only: auth, battery, firmware, fetch) and exposes today's data. */
+/** Talks to the watch (pair, auth, time, battery, firmware, fetch) and exposes today's data. */
 class WatchViewModel(app: Application) : AndroidViewModel(app) {
     var status by mutableStateOf("Idle")
         private set
@@ -36,6 +36,7 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     val logLines = mutableStateListOf<String>()
 
     private val keyFile = File(app.filesDir, "watch_key.txt")
+    private val prefs = app.getSharedPreferences("watch", android.content.Context.MODE_PRIVATE)
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
     val dao = HealthDb.get(app).dao()
 
@@ -52,8 +53,72 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     var keyFingerprint by mutableStateOf(readFingerprint())
         private set
 
+    init {
+        watchName = prefs.getString("name", null)
+    }
+
     private fun readFingerprint(): String? =
         runCatching { Auth.fingerprint(Auth.parseKey(keyFile.readText())) }.getOrNull()
+
+    val paired: Boolean get() = keyFingerprint != null
+
+    private fun saveKey(k: ByteArray) {
+        keyFile.writeText(k.joinToString("") { "%02x".format(it) } + "\n")
+        keyFingerprint = readFingerprint()
+    }
+
+    /** Forget the key and the saved watch (the watch itself is not touched). */
+    fun forgetWatch() {
+        if (busy) return
+        keyFile.delete()
+        prefs.edit().clear().apply()
+        keyFingerprint = null
+        watchName = null; battery = null; firmware = null
+        status = "Watch forgotten on this phone"
+        log("key and saved watch removed from this phone")
+    }
+
+    /**
+     * Bind a watch that is not bound to any app (fresh, or reset / unbound in Nothing X: it shows
+     * the QR code screen). Creates and saves our own key, then sets the time and syncs.
+     */
+    fun pairNewWatch() {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            var conn = WatchConnection(getApplication(), ::log)
+            try {
+                status = "Looking for a CMF watch…"
+                val device = conn.find(scanOnly = true) ?: error("No CMF watch found. Keep it close, screen on.")
+                watchName = device.name
+                status = "Connecting to ${device.name}…"
+                conn.connect(device)
+                status = "Pairing… confirm on the watch if it asks"
+                val k1 = conn.pair()
+                saveKey(k1)
+                prefs.edit().putString("address", device.address).putString("name", device.name).apply()
+                status = "Paired. Authenticating…"
+                val authed = runCatching { conn.authenticate(k1) }
+                if (authed.isFailure) {
+                    log("auth in the pairing connection failed (${authed.exceptionOrNull()?.message}); reconnecting")
+                    conn.close()
+                    kotlinx.coroutines.delay(2_000)
+                    conn = WatchConnection(getApplication(), ::log)
+                    conn.connect(device)
+                    conn.authenticate(k1)
+                }
+                afterAuth(conn)
+                status = "Connected to ${device.name}"
+                syncWith(conn)
+            } catch (e: Exception) {
+                status = "Pairing failed: ${e.message}"
+                log("error: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                conn.close()
+                busy = false
+            }
+        }
+    }
 
     /** Save a key given as hex text (from a picked file or pasted). Stored in app-private storage only. */
     fun importKey(text: String) {
@@ -61,8 +126,7 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
             status = "That isn't a watch key (need 32 hex characters)"
             return
         }
-        keyFile.writeText(k.joinToString("") { "%02x".format(it) } + "\n")
-        keyFingerprint = readFingerprint()
+        saveKey(k)
         status = "Key saved ($keyFingerprint)"
         log("key imported, fingerprint $keyFingerprint")
     }
@@ -79,7 +143,7 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     private fun withWatch(label: String, block: suspend (WatchConnection) -> Unit) {
         if (busy) return
         val k1 = runCatching { Auth.parseKey(keyFile.readText()) }.getOrElse {
-            status = "No watch key on this phone yet: tap Import key"
+            status = "No watch connected yet: tap Connect watch"
             return
         }
         busy = true
@@ -87,18 +151,21 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
             val conn = WatchConnection(getApplication(), ::log)
             try {
                 status = "Looking for the watch…"
-                val device = conn.find() ?: error("Watch not found. Is it nearby with Bluetooth on?")
-                watchName = device.name
+                val device = conn.find(savedAddress = prefs.getString("address", null))
+                    ?: error("Watch not found. Is it nearby with Bluetooth on?")
+                watchName = prefs.getString("name", null) ?: device.name
                 status = "Connecting…"
                 conn.connect(device)
                 status = "Authenticating…"
                 conn.authenticate(k1)
-                firmware = conn.firmwareVersion()
-                val b = conn.battery()
-                battery = b?.level
-                charging = b?.charging == true
-                log("battery ${b?.level ?: "unknown"}%, firmware $firmware")
+                if (prefs.getString("address", null) == null) {
+                    prefs.edit().putString("address", device.address).putString("name", device.name).apply()
+                }
+                afterAuth(conn)
                 block(conn)
+            } catch (e: Auth.AuthException) {
+                status = "The watch rejected our key. If it was reset or paired to another app, tap Connect watch."
+                log("error: ${e.message}")
             } catch (e: Exception) {
                 status = "$label failed: ${e.message}"
                 log("error: ${e.javaClass.simpleName}: ${e.message}")
@@ -109,9 +176,21 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** After authentication: set the clock, then read firmware and battery. */
+    private suspend fun afterAuth(conn: WatchConnection) {
+        conn.setTime()
+        firmware = conn.firmwareVersion()
+        val b = conn.battery()
+        battery = b?.level
+        charging = b?.charging == true
+        log("battery ${b?.level ?: "unknown"}%, firmware $firmware")
+    }
+
     fun connectAndRead() = withWatch("Check") { status = "Connected and authenticated" }
 
-    fun sync() = withWatch("Sync") { conn ->
+    fun sync() = withWatch("Sync") { conn -> syncWith(conn) }
+
+    private suspend fun syncWith(conn: WatchConnection) {
         val started = System.currentTimeMillis() / 1000
         status = "Downloading data…"
         val (records, since) = conn.fetchRecords { n -> status = "Downloading data… $n records" }

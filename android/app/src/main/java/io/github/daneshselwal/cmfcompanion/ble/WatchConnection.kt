@@ -1,6 +1,7 @@
 package io.github.daneshselwal.cmfcompanion.ble
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -45,6 +46,9 @@ object Uuids {
     val FIRMWARE_WRITE = uuid("02f00000-0000-0000-0000-00000000ff01") // never written
     val BATTERY_SERVICE = uuid("0000180f-0000-1000-8000-00805f9b34fb")
     val BATTERY_LEVEL = uuid("00002a19-0000-1000-8000-00805f9b34fb")
+    val SHELL_SERVICE = uuid("77d4e67c-2fe2-2334-0d35-9ccd078f529c")
+    val SHELL_WRITE = uuid("77d4ff01-2fe2-2334-0d35-9ccd078f529c")
+    val SHELL_READ = uuid("77d4ff02-2fe2-2334-0d35-9ccd078f529c")
     val CCCD = uuid("00002902-0000-1000-8000-00805f9b34fb")
 }
 
@@ -66,6 +70,10 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     private val dataDecoder = FrameDecoder(log = log)
     private val watchBattery = CompletableDeferred<BatteryInfo>()
     private var latestBattery: BatteryInfo? = null
+    private val shellBuffer = Channel<ByteArray>(Channel.UNLIMITED)
+
+    /** Bluetooth address of the connected watch (to reconnect to the same one later). */
+    val address: String? get() = gatt?.device?.address
 
     private var key: ByteArray? = null
         set(value) {
@@ -93,6 +101,11 @@ class WatchConnection(private val context: Context, private val log: (String) ->
             done(status, value)
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            if (c.uuid == Uuids.SHELL_READ) {
+                // Carries the pairing secret: never log the content.
+                shellBuffer.add(value)
+                return
+            }
             val decoder = when (c.uuid) {
                 Uuids.CMD_READ -> cmdDecoder
                 Uuids.DATA_READ -> dataDecoder
@@ -118,10 +131,16 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     }
 
     /** Find the watch: first among bonded devices, then by scanning (it only advertises when not connected). */
-    suspend fun find(timeoutMs: Long = 15_000): BluetoothDevice? {
-        adapter.bondedDevices.firstOrNull { it.name?.startsWith(WATCH_NAME_PREFIX) == true }?.let {
-            log("found bonded ${it.name}")
-            return it
+    suspend fun find(savedAddress: String? = null, scanOnly: Boolean = false, timeoutMs: Long = 15_000): BluetoothDevice? {
+        if (!scanOnly) {
+            if (savedAddress != null && BluetoothAdapter.checkBluetoothAddress(savedAddress)) {
+                log("using saved watch $savedAddress")
+                return adapter.getRemoteDevice(savedAddress)
+            }
+            adapter.bondedDevices.firstOrNull { it.name?.startsWith(WATCH_NAME_PREFIX) == true }?.let {
+                log("found bonded ${it.name}")
+                return it
+            }
         }
         log("scanning…")
         val scanner = adapter.bluetoothLeScanner ?: return null
@@ -157,6 +176,7 @@ class WatchConnection(private val context: Context, private val log: (String) ->
         op { gatt!!.discoverServices() }
         enableNotify(Uuids.CMD_SERVICE, Uuids.CMD_READ)
         enableNotify(Uuids.DATA_SERVICE, Uuids.DATA_READ)
+        if (gatt!!.getService(Uuids.SHELL_SERVICE) != null) enableNotify(Uuids.SHELL_SERVICE, Uuids.SHELL_READ)
     }
 
     private suspend fun enableNotify(service: UUID, char: UUID) {
@@ -208,6 +228,42 @@ class WatchConnection(private val context: Context, private val log: (String) ->
         send(Cmd.AUTHENTICATED_CONFIRM_REQUEST, byteArrayOf(Auth.A5))
         waitFor(Cmd.AUTHENTICATED_CONFIRM_REPLY)
         log("authenticated")
+    }
+
+    /**
+     * Bind this phone to the watch and return the new long-term key K1 (Gadgetbridge's flow,
+     * same as Nothing X's): shell "AT GETSECRET" → S; AUTH_PAIR_REQUEST R1‖SHA256(R1‖S);
+     * AUTH_PAIR_REPLY R2‖SHA256(R2‖S); K1 = SHA256(R1‖R2‖S)[:16]. Replaces any earlier binding.
+     * The caller must save K1 at once, then authenticate (same connection, or a new one).
+     */
+    suspend fun pair(): ByteArray {
+        while (shellBuffer.tryReceive().isSuccess) { /* drop stale shell output */ }
+        val shell = characteristic(Uuids.SHELL_SERVICE, Uuids.SHELL_WRITE)
+        op { gatt!!.writeCharacteristic(shell, Auth.GETSECRET_REQUEST, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS }
+        val reply = java.io.ByteArrayOutputStream()
+        withTimeout(10_000) {
+            while (!String(reply.toByteArray(), Charsets.US_ASCII).let { it.contains(",OK") || it.contains("ERR", ignoreCase = true) }) {
+                reply.write(shellBuffer.receive())
+            }
+        }
+        val secret = Auth.parseGetSecret(reply.toByteArray())
+        log("got pairing secret from watch")
+        key = null
+        val (r1, request) = Auth.pairRequest(secret)
+        send(Cmd.AUTH_PAIR_REQUEST, request)
+        log("pair request sent, waiting for the watch (confirm on the watch if it asks)…")
+        val pairReply = waitFor(Cmd.AUTH_PAIR_REPLY, timeoutMs = 60_000)
+        val k1 = Auth.pairReplyToK1(pairReply.payload, r1, secret)
+        log("paired, new key ${Auth.fingerprint(k1)}")
+        return k1
+    }
+
+    /** Set the watch clock from the phone (Nothing X and Gadgetbridge do this on every connect). */
+    suspend fun setTime() {
+        val now = System.currentTimeMillis()
+        val offset = java.util.TimeZone.getDefault().getOffset(now)
+        send(Cmd.TIME, Auth.timePayload(now / 1000, offset))
+        log("watch time set (UTC${if (offset >= 0) "+" else "-"}${java.time.Duration.ofMillis(kotlin.math.abs(offset.toLong())).let { "%d:%02d".format(it.toHours(), it.toMinutesPart()) }})")
     }
 
     suspend fun firmwareVersion(): String {

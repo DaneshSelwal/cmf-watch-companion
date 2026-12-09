@@ -100,6 +100,36 @@ class ProtocolVectorsTest {
         assertEquals(8, Auth.fingerprint(key).length)
     }
 
+    // Pairing: S = 00..0f, R1 = 11 x16, R2 = 22 x16 (vectors from src/cmfwatch/auth.py).
+    private val secret = ByteArray(16) { it.toByte() }
+
+    @Test fun parseGetSecret() = assertArrayEquals(
+        secret, Auth.parseGetSecret("GETSECRET:000102030405060708090a0b0c0d0e0f,OK\r\n".toByteArray()),
+    )
+
+    @Test fun getSecretRefused() {
+        assertThrows(Auth.AuthException::class.java) { Auth.parseGetSecret("GETSECRET:ERROR".toByteArray()) }
+    }
+
+    @Test fun pairRequestMatchesPython() = assertEquals(
+        "11111111111111111111111111111111100f35773aa1284722d40312bc8de27edaf2da80097e108a2c38f64252120324",
+        Auth.pairRequest(secret, ByteArray(16) { 0x11 }).second.toHex(),
+    )
+
+    @Test fun pairRoundTripMatchesPython() = assertEquals(
+        "0e59a044a9ff568c9da3abbfe7dad498",
+        Auth.pairReplyToK1(
+            hex("222222222222222222222222222222225243f83369910478ec3fff8408165503d899e2f40935a43f1c0784ede2a2ed37"),
+            ByteArray(16) { 0x11 }, secret,
+        ).toHex(),
+    )
+
+    /** Same 20 bytes Nothing X sent to the real watch (capture 2026-12-08, UTC+5). */
+    @Test fun timePayloadMatchesNothingX() = assertEquals(
+        "6b1836b00112a880000000000000000000000000",
+        Auth.timePayload(0x6b1836b0L, 18_000_000).toHex(),
+    )
+
     private fun hex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
 }
