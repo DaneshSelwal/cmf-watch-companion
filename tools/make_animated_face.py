@@ -127,6 +127,11 @@ def bg_day(theme=None):
     """Morning: white sky warming to peach, soft hills, a floor for the desk and chair."""
     im = M._gradient([(0.0, (255, 255, 255)), (0.55, (253, 248, 240)), (0.85, (250, 226, 205)), (1.0, (244, 205, 178))])
     d = ImageDraw.Draw(im)
+    if os.environ.get("SKY"):                      # small sandy mountains on the horizon
+        d.polygon([(0, 390), (30, 352), (70, 334), (110, 356), (150, 330), (196, 312), (240, 346), (280, 326),
+                   (330, 300), (380, 336), (420, 318), (466, 350), (466, 400), (0, 400)], fill=(244, 214, 190, 255))
+        d.polygon([(0, 396), (60, 362), (120, 380), (200, 350), (270, 372), (350, 346), (420, 370), (466, 360),
+                   (466, 410), (0, 410)], fill=(240, 204, 178, 255))
     M._hills(d, (226, 170, 140, 255), (238, 196, 170, 255))
     d.rectangle([40, 388, 230, 392], fill=(206, 150, 120, 255))
     return im
@@ -289,6 +294,70 @@ def sky_weather(code: int) -> Image.Image:
     return out
 
 
+SKY_X, SKY_Y, SKY_W, SKY_H = 33, 14, 400, 136      # strip above the time for sun, moon and clouds
+
+
+def sky_canvas():
+    im = Image.new("RGBA", (SKY_W * 2, SKY_H * 2), (0, 0, 0, 0))
+    return im, ImageDraw.Draw(im)
+
+
+def sun_by_hour(h: int) -> Image.Image:
+    """Picture for hour h (value 0x07): the sun rises on the left at 6, tops out at 12, sets at 18;
+    at night a pale moon takes the same path."""
+    im, d = sky_canvas()
+    day = 6 <= h < 18
+    t = ((h - 6) % 12 + 0.5) / 12
+    x = 2 * (40 + t * (SKY_W - 80))
+    y = 2 * (SKY_H - 30 - math.sin(math.pi * t) * (SKY_H - 62))
+    if day:
+        r = 34
+        d.ellipse([x - r - 16, y - r - 16, x + r + 16, y + r + 16], fill=(255, 214, 140, 70))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(248, 172, 60, 255))
+    else:
+        r = 28
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(206, 200, 222, 255))
+        d.ellipse([x - r + 18, y - r - 8, x + r + 18, y + r - 8], fill=(0, 0, 0, 0))
+    return im.resize((SKY_W, SKY_H), Image.LANCZOS)
+
+
+CLOUD_SPOTS = [(20, 40, 0.55), (300, 10, 0.5), (150, 56, 0.6), (420, 64, 0.5), (560, 24, 0.6), (690, 70, 0.5),
+               (80, 150, 0.45), (250, 140, 0.5), (470, 150, 0.45), (640, 140, 0.5)]
+
+
+def clouds_for(code: int) -> Image.Image:
+    """Cloud layer for CMF weather code (value 0x30): none when clear, a few when partly cloudy,
+    a sky full of them when overcast, dark ones with rain or snow below when wet."""
+    im, d = sky_canvas()
+    clear, partly = (1, 19, 23, 5, 11, 21), (2, 26, 24, 22)
+    wet, storm, snow = (4, 14, 6, 25), (9, 20), (7, 8, 15, 16, 17, 18)
+    if code in clear:
+        return im.resize((SKY_W, SKY_H))
+    n = 3 if code in partly else len(CLOUD_SPOTS)
+    col = (200, 200, 214, 235) if code in partly + (3,) + snow else (150, 158, 182, 240)
+    if code in storm:
+        col = (118, 120, 142, 245)
+    for x, y, sc in CLOUD_SPOTS[:n]:
+        M._cloud(d, x, y, sc * 1.6, fill=col)
+    if code in wet + storm:
+        for k in range(16):
+            x = 40 + k * 48
+            d.line([(x, 220), (x - 10, 256)], fill=(104, 136, 200, 230), width=5)
+    if code in snow:
+        for k in range(16):
+            x = 40 + k * 48
+            d.ellipse([x - 5, 226 + (k % 2) * 16, x + 5, 236 + (k % 2) * 16], fill=(255, 255, 255, 240))
+    if code in storm:
+        d.polygon([(400, 190), (370, 240), (392, 240), (378, 272), (420, 224), (398, 224), (414, 190)], fill=(250, 200, 80, 255))
+    return im.resize((SKY_W, SKY_H), Image.LANCZOS)
+
+
+def set_box(group: W.Node, x: int, y: int):
+    for c in group.children:
+        if c.tag == 0x48:
+            c.value = struct.pack("<hh", x, y) + c.value[4:]
+
+
 def jpeg(img: Image.Image) -> bytes:
     import io
     b = io.BytesIO()
@@ -395,7 +464,26 @@ def build(template: bytes):
         if os.environ.get("ORBIT"):
             img = orbit_image()
             hands.append(hand_widget(add(img), 0x12, img, img.height // 2, ORBIT_C))
-        main.children = kids[:2] + anims + sky + [tick] + kids[3:] + hands
+        rest = kids[3:]
+        if os.environ.get("SKY"):
+            # sun/moon by hour and clouds by weather instead of the single weather picture
+            sky = [image_widget(SKY_X, SKY_Y, bytes(9) + bytes([0x07, 0]) + bytes(3), [add(sun_by_hour(h)) for h in range(24)]),
+                   image_widget(SKY_X, SKY_Y, bytes(9) + bytes([0x30, 0]) + bytes(3), [add(clouds_for(c)) for c in range(27)])]
+            date, wday, time_, temp = kids[3], kids[4], kids[5], kids[6]
+            time_.children = time_.children[:-2]            # HH:MM, no seconds
+            set_box(time_, 56, 150)
+            set_box(date, 184, 236)
+            wday.children[0].value = struct.pack("<hh", 232, 239) + wday.children[0].value[4:]
+            set_box(temp, 236, 70)                          # temperature top right
+            row_dist, row_steps = kids[7:14] + [kids[28]], kids[14:21] + [kids[29]]
+            for g in row_steps:
+                (set_box(g, 166, 366) if g.tag == 0x68 else None)
+            for g in row_dist:
+                (set_box(g, 116, 406) if g.tag == 0x68 else None)
+            for g in (kids[28], kids[29]):
+                g.children[0].value = struct.pack("<hh", *((116, 406) if g is kids[28] else (166, 366))) + g.children[0].value[4:]
+            rest = [date, wday, time_, temp] + row_dist + row_steps   # third row (heart rate) dropped
+        main.children = kids[:2] + anims + sky + [tick] + rest + hands
     else:
         main.children = kids[:3] + anims + [tick] + kids[3:] + hands
     relink(main)
