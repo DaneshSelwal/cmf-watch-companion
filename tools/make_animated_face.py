@@ -163,9 +163,10 @@ def bg_night(theme=None):
     return im
 
 
-def day_frame(s: int) -> Image.Image:
-    """Typing: hands alternate every frame, a blink now and then, code floats up."""
-    im = bg_day()
+def day_frame(s: int, dark: bool = False) -> Image.Image:
+    """Typing: hands alternate every frame, a blink now and then, code floats up.
+    dark=True: the same scene under the night sky (evening, before Claude goes to sleep)."""
+    im = bg_night() if dark else bg_day()
     d = ImageDraw.Draw(im, "RGBA")
     chair(d)
     desk(d)
@@ -262,7 +263,7 @@ def hand_widget(res: int, value_id: int, img: Image.Image, tail: int, centre=Non
     return W.Node(0x70, b"".join(tlv(c.tag, c.value) for c in kids), children=kids)
 
 
-ORBIT_C, ORBIT_R = (170, 300), 15                  # code symbols circle the laptop on the gliding second value
+ORBIT_C, ORBIT_R = (168, 292), 32                  # code symbols circle the laptop on the gliding second value
 
 
 def orbit_image() -> Image.Image:
@@ -364,7 +365,9 @@ def set_box(group: W.Node, x: int, y: int, w: int | None = None):
 
 
 GE, LE = 0x05, 0x06
-DAY_TERMS = [((0x07, GE, 6), (0x07, LE, 21)), ((0x07, EQ, 22), (0x0B, LE, 44))]               # 06:00-22:44
+DAY_TERMS = [((0x07, GE, 6), (0x07, LE, 17))]                                                # 06:00-17:59 light sky
+EVENING_TERMS = [((0x07, GE, 18), (0x07, LE, 21)), ((0x07, EQ, 22), (0x0B, LE, 44))]         # 18:00-22:44 dark sky, typing
+TYPING_TERMS = DAY_TERMS + EVENING_TERMS
 NIGHT_TERMS = [((0x07, GE, 23),), ((0x07, LE, 5),), ((0x07, EQ, 22), (0x0B, GE, 45))]          # 22:45-05:59
 TIME_BOX, DATE_XY, WDAY_XY = (196, 150, 248), (322, 236), (370, 239)
 TEMP_BOX, DIST_BOX, STEPS_BOX = (286, 278), (166, 366), (112, 406)
@@ -477,7 +480,7 @@ def build(template: bytes):
             img = orbit_image()
             r = add(img)
             if os.environ.get("SKY"):                   # dots only while Claude is typing
-                hands += [hand_widget(r, 0x12, img, img.height // 2, ORBIT_C, cond(*t)) for t in DAY_TERMS]
+                hands += [hand_widget(r, 0x12, img, img.height // 2, ORBIT_C, cond(*t)) for t in TYPING_TERMS]
             else:
                 hands.append(hand_widget(r, 0x12, img, img.height // 2, ORBIT_C))
         rest = kids[3:]
@@ -493,11 +496,15 @@ def build(template: bytes):
             set_box(temp, *TEMP_BOX)                        # temperature on the left, above Claude
             # day/night: full backgrounds and per-second crops, each shown by clock conditions
             night_ticks = [add(night_frame(sec % SLEEP_FRAMES).crop(box)) for sec in range(60)]
-            bg_d, bg_n = add(day_frame(0)), add(night_frame(0))
+            eve_ticks = [add(day_frame(sec % TYPING_FRAMES, dark=True).crop(box)) for sec in range(60)]
+            bg_d, bg_e, bg_n = add(day_frame(0)), add(day_frame(0, dark=True)), add(night_frame(0))
             meta_s = bytes(9) + bytes([0x0F, 0]) + (60).to_bytes(3, "little")
             anims = [image_widget(0, 0, bytes(14), [bg_d], cond(*t)) for t in DAY_TERMS] + \
+                    [image_widget(0, 0, bytes(14), [bg_e], cond(*t)) for t in EVENING_TERMS] + \
                     [image_widget(0, 0, bytes(14), [bg_n], cond(*t)) for t in NIGHT_TERMS]
-            sky = sky + [image_widget(box[0], box[1], meta_s, ticks, cond(*t)) for t in DAY_TERMS] + \
+            # sky (sun/moon, clouds) goes over the backgrounds, Claude's corner over the sky
+            sky = anims[:0] + sky + [image_widget(box[0], box[1], meta_s, ticks, cond(*t)) for t in DAY_TERMS] + \
+                        [image_widget(box[0], box[1], meta_s, eve_ticks, cond(*t)) for t in EVENING_TERMS] + \
                         [image_widget(box[0], box[1], meta_s, night_ticks, cond(*t)) for t in NIGHT_TERMS]
             row_dist, row_steps = kids[7:14] + [kids[28]], kids[14:21] + [kids[29]]
             for rows, xy in ((row_dist, DIST_BOX), (row_steps, STEPS_BOX)):
