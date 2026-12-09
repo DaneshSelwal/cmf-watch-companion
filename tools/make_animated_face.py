@@ -152,8 +152,12 @@ def bg_night(theme=None):
         r = rnd.choice([1, 1, 1, 2])
         c = rnd.randrange(150, 255)
         d.ellipse([x - r / 2, y - r / 2, x + r / 2, y + r / 2], fill=(c, c, min(255, c + 20), 255))
-    d.ellipse([92, 58, 132, 98], fill=(250, 236, 200, 255))
-    d.ellipse([104, 52, 142, 90], fill=(10, 12, 30, 255))
+    if os.environ.get("SKY"):                      # the moving moon comes from the sky layer
+        d.polygon([(0, 390), (30, 352), (70, 334), (110, 356), (150, 330), (196, 312), (240, 346), (280, 326),
+                   (330, 300), (380, 336), (420, 318), (466, 350), (466, 400), (0, 400)], fill=(40, 36, 72, 255))
+    else:
+        d.ellipse([92, 58, 132, 98], fill=(250, 236, 200, 255))
+        d.ellipse([104, 52, 142, 90], fill=(10, 12, 30, 255))
     M._hills(d, (22, 20, 44, 255), (32, 28, 58, 255))
     d.rectangle([40, 388, 230, 392], fill=(40, 34, 70, 255))
     return im
@@ -352,10 +356,17 @@ def clouds_for(code: int) -> Image.Image:
     return im.resize((SKY_W, SKY_H), Image.LANCZOS)
 
 
-def set_box(group: W.Node, x: int, y: int):
+def set_box(group: W.Node, x: int, y: int, w: int | None = None):
     for c in group.children:
         if c.tag == 0x48:
-            c.value = struct.pack("<hh", x, y) + c.value[4:]
+            c.value = struct.pack("<hh", x, y) + (struct.pack("<h", w) if w else c.value[4:6]) + c.value[6:]
+
+
+GE, LE = 0x05, 0x06
+DAY_TERMS = [((0x07, GE, 6), (0x07, LE, 21)), ((0x07, EQ, 22), (0x0B, LE, 44))]               # 06:00-22:44
+NIGHT_TERMS = [((0x07, GE, 23),), ((0x07, LE, 5),), ((0x07, EQ, 22), (0x0B, GE, 45))]          # 22:45-05:59
+TIME_BOX, DATE_XY, WDAY_XY = (196, 150, 248), (322, 236), (370, 239)
+TEMP_BOX, DIST_BOX, STEPS_BOX = (16, 232), (166, 366), (112, 406)
 
 
 def jpeg(img: Image.Image) -> bytes:
@@ -471,19 +482,28 @@ def build(template: bytes):
                    image_widget(SKY_X, SKY_Y, bytes(9) + bytes([0x30, 0]) + bytes(3), [add(clouds_for(c)) for c in range(27)])]
             date, wday, time_, temp = kids[3], kids[4], kids[5], kids[6]
             time_.children = time_.children[:-2]            # HH:MM, no seconds
-            set_box(time_, 56, 150)
-            set_box(date, 184, 236)
-            wday.children[0].value = struct.pack("<hh", 232, 239) + wday.children[0].value[4:]
-            set_box(temp, 236, 70)                          # temperature top right
+            set_box(time_, *TIME_BOX)                       # time and date on the right
+            set_box(date, *DATE_XY)
+            wday.children[0].value = struct.pack("<hh", *WDAY_XY) + wday.children[0].value[4:]
+            set_box(temp, *TEMP_BOX)                        # temperature on the left, above Claude
+            # day/night: full backgrounds and per-second crops, each shown by clock conditions
+            night_ticks = [add(night_frame(sec % SLEEP_FRAMES).crop(box)) for sec in range(60)]
+            bg_d, bg_n = add(day_frame(0)), add(night_frame(0))
+            meta_s = bytes(9) + bytes([0x0F, 0]) + (60).to_bytes(3, "little")
+            anims = [image_widget(0, 0, bytes(14), [bg_d], cond(*t)) for t in DAY_TERMS] + \
+                    [image_widget(0, 0, bytes(14), [bg_n], cond(*t)) for t in NIGHT_TERMS]
+            sky = sky + [image_widget(box[0], box[1], meta_s, ticks, cond(*t)) for t in DAY_TERMS] + \
+                        [image_widget(box[0], box[1], meta_s, night_ticks, cond(*t)) for t in NIGHT_TERMS]
             row_dist, row_steps = kids[7:14] + [kids[28]], kids[14:21] + [kids[29]]
-            for g in row_steps:
-                (set_box(g, 166, 366) if g.tag == 0x68 else None)
-            for g in row_dist:
-                (set_box(g, 116, 406) if g.tag == 0x68 else None)
-            for g in (kids[28], kids[29]):
-                g.children[0].value = struct.pack("<hh", *((116, 406) if g is kids[28] else (166, 366))) + g.children[0].value[4:]
+            for rows, xy in ((row_dist, DIST_BOX), (row_steps, STEPS_BOX)):
+                for g in rows:
+                    if g.tag == 0x68:
+                        set_box(g, *xy)
+                    else:
+                        g.children[0].value = struct.pack("<hh", *xy) + g.children[0].value[4:]
             rest = [date, wday, time_, temp] + row_dist + row_steps   # third row (heart rate) dropped
-        main.children = kids[:2] + anims + sky + [tick] + rest + hands
+            tick = None
+        main.children = kids[:2] + anims + sky + ([tick] if tick else []) + rest + hands
     else:
         main.children = kids[:3] + anims + [tick] + kids[3:] + hands
     relink(main)
