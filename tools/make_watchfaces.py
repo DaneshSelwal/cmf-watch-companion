@@ -524,6 +524,12 @@ def label(theme, text, w, h, color, align="left"):
 
 def make_face(template: bytes, theme) -> tuple[bytes, Image.Image]:
     wf = W.parse(template)
+    preview = paint_face(wf, theme)
+    return wf.build(), preview
+
+
+def paint_face(wf, theme) -> Image.Image:
+    """Redraw every picture of the parsed template in [theme]; returns the preview."""
     R = wf.resources
     acc, txt, dim = theme["accent"], theme["text"], theme["dim"]
 
@@ -563,7 +569,7 @@ def make_face(template: bytes, theme) -> tuple[bytes, Image.Image]:
     put(0, preview.resize((R[0].w, R[0].h), Image.LANCZOS))
     put(89, render_preview(wf, theme, bg, aod_mode=True).resize((R[89].w, R[89].h), Image.LANCZOS))
     wf.set_name(theme["name"])
-    return wf.build(), preview
+    return preview
 
 
 def render_preview(wf, theme, bg, aod_mode=False):
