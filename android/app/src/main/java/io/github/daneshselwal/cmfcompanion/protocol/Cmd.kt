@@ -1,6 +1,7 @@
 package io.github.daneshselwal.cmfcompanion.protocol
 
-// Generated from src/cmfwatch/commands.py (Gadgetbridge CmfCommand.java). Do not edit by hand.
+// Started from src/cmfwatch/commands.py (Gadgetbridge CmfCommand.java); the entries under "Decoded from
+// firmware 1.0.0.73" were added from our own firmware reading (docs/WATCH_CAPABILITIES.md).
 enum class Cmd(val cmd1: Int, val cmd2: Int) {
     ACTIVITY_DATA(0x0056, 0x0001),
     ACTIVITY_FETCH_1(0xffff, 0x8005),
@@ -89,11 +90,50 @@ enum class Cmd(val cmd1: Int, val cmd2: Int) {
     WEATHER_SET_2(0x0066, 0x0001),
     WORKOUT_GPS(0xffff, 0xa05a),
     WORKOUT_SUMMARY(0x0057, 0x0001),
-    WORKOUT_SUMMARY_V3(0x0160, 0x0001);
+    WORKOUT_SUMMARY_V3(0x0160, 0x0001),
+
+    // ---- Decoded from firmware 1.0.0.73 (app_073.bin handlers), see docs/WATCH_CAPABILITIES.md ----
+    /** Get: no payload. The watch answers with DO_NOT_DISTURB [0|1]. Set ack is DO_NOT_DISTURB_ACK. */
+    DO_NOT_DISTURB_GET(0x0099, 0x0002),
+    DO_NOT_DISTURB_ACK(0x0099, 0x0003),
+    /** Get: no payload. The watch answers with SPORTS_SET [count, codes…]. */
+    SPORTS_GET(0x00dc, 0x0002),
+    SPORTS_ACK(0x00dc, 0x0003),
+    /** [01, current index, count, 00, ids u32 LE…] reorders / selects faces; [00] asks for the list. */
+    FACE_LIST_SET(0xffff, 0x9055),
+    FACE_LIST(0xffff, 0xa055),
+    CAMERA(0xffff, 0x9069),
+    CAMERA_RET(0xffff, 0xa069),
+    CARDS(0xffff, 0x906d),
+    CARDS_RET(0xffff, 0xa06d),
+    /** Phone → watch after a quick reply was sent: [00] = sent, [01] = failed. */
+    QUICK_REPLY_RESULT(0xffff, 0x906e),
+    /** Watch → phone: the user picked a quick reply on a notification. */
+    QUICK_REPLY_EVENT(0xffff, 0xa06e),
+    WORLD_CLOCK(0xffff, 0x906f),
+    WORLD_CLOCK_RET(0xffff, 0xa06f),
+    VITALITY(0xffff, 0x9070),
+    VITALITY_RET(0xffff, 0xa070),
+    WOMEN_HEALTH(0xffff, 0x9071),
+    WOMEN_HEALTH_RET(0xffff, 0xa071),
+    TODO(0xffff, 0x9072),
+    TODO_RET(0xffff, 0xa072),
+    QUICK_REPLIES(0xffff, 0x9073),
+    QUICK_REPLIES_RET(0xffff, 0xa073),
+    SLEEP_TARGET(0xffff, 0x9074),
+    SLEEP_TARGET_RET(0xffff, 0xa074),
+    SPORT_DETECT(0xffff, 0x907a),
+    SPORT_DETECT_RET(0xffff, 0xa07a);
 
     companion object {
         private val byCodes = entries.associateBy { (it.cmd1 shl 16) or it.cmd2 }
         fun fromCodes(cmd1: Int, cmd2: Int): Cmd? = byCodes[(cmd1 shl 16) or cmd2]
+
+        /**
+         * Lists the watch sends and takes in 200-byte pages, each page starting with the op byte
+         * (00 get / 01 set) that is not part of the data (to-do, quick replies).
+         */
+        val PAGED: Set<Cmd> = setOf(TODO, TODO_RET, QUICK_REPLIES, QUICK_REPLIES_RET)
 
         /** Sent unencrypted. Everything else is AES-CBC. */
         val PLAINTEXT: Set<Cmd> = setOf(AUTH_PAIR_REPLY, AUTH_PAIR_REQUEST, DATA_CHUNK_WRITE_AGPS, DATA_CHUNK_WRITE_FIRMWARE, DATA_CHUNK_WRITE_WATCHFACE)

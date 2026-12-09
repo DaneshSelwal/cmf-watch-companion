@@ -100,6 +100,13 @@ object WeatherFetcher {
                 Features.wmoToCmf(hourly.getJSONArray("weather_code").getInt(i), hourly.getJSONArray("is_day").optInt(i, 1) == 1),
             )
         }
+        // Air quality (US AQI) from Open-Meteo's air-quality service: now, and each day's highest.
+        val air = runCatching { airQuality(lat, lon) }.onFailure { lastProblem = "air quality: ${it.message}" }.getOrNull()
+        val dayAqi = air?.second.orEmpty()
+        val days2 = days.mapIndexed { i, d ->
+            val start = daily.getJSONArray("time").getLong(i)
+            d.copy(aqi = dayAqi.filter { it.first in start until start + 86400 }.maxOfOrNull { it.second } ?: 0)
+        }
         @Suppress("DEPRECATION")
         val place = runCatching {
             if (Geocoder.isPresent()) Geocoder(context).getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()?.locality else null
@@ -111,8 +118,34 @@ object WeatherFetcher {
             windKmh = cur.optDouble("wind_speed_10m", 0.0).roundToInt(),
             isDay = isDay,
             condition = Features.wmoToCmf(cur.getInt("weather_code"), isDay),
-            days = days,
+            days = days2,
             hourly = hours,
+            aqi = air?.first ?: 0,
         )
+    }
+
+    /** (current US AQI, hourly (unix seconds, US AQI)) for 5 days. */
+    private fun airQuality(lat: String, lon: String): Pair<Int, List<Pair<Long, Int>>> {
+        val url = URL(
+            "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon" +
+                "&current=us_aqi&hourly=us_aqi&forecast_days=5&timezone=auto&timeformat=unixtime",
+        )
+        val json = (url.openConnection() as HttpURLConnection).run {
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            try {
+                if (responseCode != 200) error("service answered $responseCode")
+                inputStream.bufferedReader().readText()
+            } finally {
+                disconnect()
+            }
+        }
+        val o = JSONObject(json)
+        val now = o.getJSONObject("current").optDouble("us_aqi", 0.0).roundToInt()
+        val h = o.getJSONObject("hourly")
+        val t = h.getJSONArray("time")
+        val v = h.getJSONArray("us_aqi")
+        val list = (0 until t.length()).mapNotNull { i -> if (v.isNull(i)) null else t.getLong(i) to v.getDouble(i).roundToInt() }
+        return now to list
     }
 }

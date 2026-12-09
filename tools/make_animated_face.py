@@ -30,135 +30,106 @@ ORANGE = M.CLAUDE_ORANGE
 DAY_WHEN = (0x83, 0x01, 0)                        # Sun Circle shows its sun when 0x83 == 0
 NIGHT_WHEN = (0x82, 0x01, 0)                      # ... and its moon when 0x82 == 0
 EQ = 0x01                                         # operators: 01 ==, 03 >, 05 >=, 06 <=
-TYPING_FRAMES, TYPING_MS = 12, 300
-SLEEP_FRAMES, SLEEP_MS = 20, 500
+# Prismatic Time plays 43 full-screen JPEG frames with 43 in this field: milliseconds per frame
+# (Sun Circle and Multifunction put 2000 there for one-picture effects).
+TYPING_FRAMES, TYPING_MS = 8, 160
+SLEEP_FRAMES, SLEEP_MS = 24, 200
+JPEG_CF = 1                                       # resource format 1 = baseline JPEG (4:2:0)
 
-BOX = (28, 236, 150, 168)                          # x, y, w, h of the animated corner
-
-
-# ---------------------------------------------------------------- drawing
-
-def mascot(d: ImageDraw.ImageDraw, x: int, y: int, u: int, body, eyes="open", arms=(0, 0), legs=True, squash=0):
-    """Our pixel Claude. arms: per side, 0 = out at the side, 1 = down (typing), -1 = up."""
-    dark = (25, 22, 20, 255)
-    top = y + squash * u // 2
-    # body 11 cells wide, 8 rows (squash lowers the top for breathing)
-    d.rectangle([x + u, top, x + 12 * u - 1, y + 8 * u - 1], fill=body)
-    # arms
-    for side, pos in ((0, arms[0]), (1, arms[1])):
-        ax = x if side == 0 else x + 12 * u
-        if pos == 0:
-            d.rectangle([ax, y + 3 * u, ax + u - 1, y + 5 * u - 1], fill=body)
-        elif pos == 1:
-            d.rectangle([ax, y + 4 * u, ax + u - 1, y + 7 * u - 1], fill=body)
-        else:
-            d.rectangle([ax, y + 1 * u, ax + u - 1, y + 3 * u - 1], fill=body)
-    # eyes
-    for ex in (3, 9):
-        if eyes == "open":
-            d.rectangle([x + ex * u, y + 3 * u, x + (ex + 1) * u - 1, y + 4 * u - 1], fill=dark)
-        elif eyes == "blink":
-            d.rectangle([x + ex * u, y + 3 * u + u // 2, x + (ex + 1) * u - 1, y + 3 * u + u // 2 + 1], fill=dark)
-        else:  # closed, sleepy curve
-            d.rectangle([x + ex * u - 1, y + 3 * u + u * 6 // 10, x + (ex + 1) * u, y + 3 * u + u * 8 // 10], fill=dark)
-    if legs:
-        for lx in (2, 4, 8, 10):
-            d.rectangle([x + lx * u, y + 8 * u, x + (lx + 1) * u - 1, y + 10 * u - 1], fill=body)
+DARK = (34, 28, 26)
 
 
-def typing_frame(s: int) -> Image.Image:
-    w, h = BOX[2], BOX[3]
-    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    u = 6
-    mx, my = 4, 66
-    # monitor on the right: frame, screen, stand
-    sx, sy, sw, sh = 88, 42, 56, 46
-    d.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=6, fill=(46, 42, 40, 255))
-    d.rectangle([sx + 5, sy + 5, sx + sw - 5, sy + sh - 5], fill=(24, 24, 30, 255))
-    d.rectangle([sx + sw // 2 - 4, sy + sh, sx + sw // 2 + 4, sy + sh + 10], fill=(46, 42, 40, 255))
-    d.rectangle([sx + sw // 2 - 14, sy + sh + 10, sx + sw // 2 + 14, sy + sh + 13], fill=(46, 42, 40, 255))
-    # code lines grow every second over a 12-second cycle
-    lines = [(0, 34, ORANGE), (6, 26, (120, 190, 140, 255)), (6, 38, (150, 170, 230, 255)),
-             (0, 20, ORANGE), (6, 44, (120, 190, 140, 255)), (12, 28, (200, 200, 200, 255))]
-    shown = s % 12
-    chars = 0
-    for k, (indent, length, col) in enumerate(lines):
-        y = sy + 8 + k * 6
-        if y > sy + sh - 9:
-            break
-        visible = max(0, min(length, (shown * 22) - chars))
-        chars += length
-        if visible:
-            d.rectangle([sx + 9 + indent, y, sx + 9 + indent + min(visible, sw - 20 - indent), y + 2], fill=col)
-    # blinking caret
-    if s % 2 == 0:
-        k = min(len(lines) - 1, shown * 22 // 30)
-        d.rectangle([sx + sw - 16, sy + sh - 14, sx + sw - 13, sy + sh - 8], fill=(240, 240, 240, 255))
-    # mascot typing: arms alternate each second, blink every 7 s
-    arms = (1, 0) if s % 2 == 0 else (0, 1)
-    mascot(d, mx, my, u, ORANGE, eyes="blink" if s % 7 == 3 else "open", arms=arms, legs=False)
-    # keyboard in front of the body
-    kx, ky, kw = 0, my + 7 * u - 4, 13 * u + 8
-    d.rounded_rectangle([kx, ky, kx + kw, ky + 14], radius=4, fill=(58, 54, 52, 255))
-    for r in range(2):
-        for c in range(9):
-            col = (120, 112, 108, 255)
-            if (c + r * 5 + s) % 9 == 0:
-                col = (255, 214, 170, 255)   # the key being pressed lights up
-            d.rectangle([kx + 4 + c * 9, ky + 3 + r * 5, kx + 10 + c * 9, ky + 5 + r * 5], fill=col)
-    # little "tap" sparks over the typing hand
-    hand_x = mx + (u // 2 if arms[0] == 1 else 12 * u + u // 2)
-    d.line([(hand_x - 5, ky - 6), (hand_x - 8, ky - 10)], fill=(240, 170, 130, 255), width=2)
-    d.line([(hand_x + 5, ky - 6), (hand_x + 8, ky - 10)], fill=(240, 170, 130, 255), width=2)
-    return im
+# ---------------------------------------------------------------- drawing (side view, full screen)
+
+def chair(d):
+    c, c2 = (70, 64, 70), (50, 46, 52)
+    d.rounded_rectangle([52, 286, 62, 352], radius=5, fill=c)            # backrest
+    d.rounded_rectangle([54, 344, 116, 354], radius=5, fill=c)           # seat
+    d.rectangle([82, 354, 88, 380], fill=c2)                             # pole
+    d.rounded_rectangle([62, 378, 108, 383], radius=2, fill=c2)          # base
+    for wx in (64, 106):
+        d.ellipse([wx - 4, 382, wx + 4, 390], fill=(30, 28, 32))         # wheels
 
 
-def sleeping_frame(s: int) -> Image.Image:
-    w, h = BOX[2], BOX[3]
-    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    u = 6
-    # breathing: body rises and settles over 4 seconds
-    squash = 1 if (s // 2) % 2 else 0
-    mascot(d, 10, h - 8 * u - 4, u, (196, 104, 76, 255), eyes="closed", arms=(1, 1), legs=False, squash=squash)
-    # three z's drifting up and to the right, each on its own 6-second loop
+def desk(d):
+    top, leg = (176, 128, 98), (150, 106, 80)
+    d.rounded_rectangle([132, 334, 214, 341], radius=3, fill=top)
+    d.rectangle([204, 341, 210, 388], fill=leg)
+
+
+def bot(d, body, eye="open", arm_up=(0, 0), breathe=0, lean=0):
+    """Pixel Claude from the side, sitting, facing right. u = 8 px cells."""
+    u = 8
+    x0, y1 = 66 + lean, 346
+    top = 298 + breathe
+    far = tuple(max(0, int(v * 0.72)) for v in body[:3])
+    # far arm (behind the body), then legs, body, near arm
+    hand_far = (154, 324 - 4 * arm_up[1])
+    d.line([(x0 + 6 * u, 322 + breathe), hand_far], fill=far, width=7)
+    d.rectangle([x0 + 5 * u, 338, x0 + 9 * u + 4, 346], fill=far)        # far thigh
+    d.rectangle([x0 + 8 * u + 2, 346, x0 + 9 * u + 4, 382], fill=far)    # far shin
+    d.rectangle([x0 + 4 * u, 338, x0 + 9 * u, 346], fill=body)           # near thigh
+    d.rectangle([x0 + 8 * u - 2, 346, x0 + 9 * u, 384], fill=body)       # near shin
+    d.rectangle([x0 + 8 * u - 2, 380, x0 + 10 * u, 386], fill=body)      # foot
+    d.rectangle([x0, top, x0 + 7 * u, y1], fill=body)                    # body block
+    # eye near the front of the head
+    ex, ey = x0 + 5 * u, top + 2 * u
+    if eye == "open":
+        d.rectangle([ex, ey, ex + u - 1, ey + u + 1], fill=DARK)
+    elif eye == "blink":
+        d.rectangle([ex, ey + u // 2, ex + u - 1, ey + u // 2 + 2], fill=DARK)
+    else:                                                                 # asleep: a short low line
+        d.rectangle([ex - 1, ey + u // 2 + 2, ex + u, ey + u // 2 + 4], fill=DARK)
+    hand = (156, 324 - 4 * arm_up[0])
+    d.line([(x0 + 6 * u, 324 + breathe), hand], fill=body, width=8)
+    return hand
+
+
+def laptop(d, open_=True, glow=0):
+    base, lid = (60, 60, 66), (88, 88, 96)
+    d.rounded_rectangle([140, 328, 190, 334], radius=2, fill=base)
+    if open_:
+        d.polygon([(186, 330), (191, 330), (198, 286), (193, 286)], fill=lid)    # lid seen edge-on
+        d.ellipse([194, 304, 198, 308], fill=ORANGE)                           # logo glow on the back
+        if glow:
+            d.polygon([(192, 292), (186, 326), (120, 330), (114, 300)], fill=(255, 226, 190, 60))
+    else:
+        d.rounded_rectangle([140, 324, 190, 329], radius=2, fill=lid)
+
+
+def code_bits(d, s, n):
+    """Little code symbols rising out of the screen and fading, one loop per animation cycle."""
+    f = M.font("avenir", 15)
+    for k, sym in enumerate(("</>", "{ }", "( )")):
+        t = ((s + k * n / 3) % n) / n
+        x = 168 - k * 12 + int(10 * t)
+        y = 280 - int(58 * t)
+        a = int(255 * min(1.0, 3 * (1 - t)) * min(1.0, 4 * t + 0.25))
+        col = [ORANGE[:3], (120, 170, 130), (130, 150, 220)][k]
+        d.text((x, y), sym, font=f, fill=col + (a,))
+
+
+def zs(d, s, n):
+    """Three z's that float up from the sleeper, grow, and fade away."""
     for k in range(3):
-        t = ((s + k * 2) % 6) / 6.0
-        size = 14 + int(14 * t)
-        x = 82 + int(34 * t) + k * 4
-        y = 96 - int(64 * t)
-        a = int(255 * (1 - t) ** 0.6)
-        f = M.font("avenir", size)
-        d.text((x, y), "z", font=f, fill=(190, 190, 235, a))
-    # dream bubble: dots grow, then a little cloud with a twinkling star (20-second cycle)
-    p = s % 20
-    for k, (bx, by, r) in enumerate(((70, 92, 2), (78, 80, 3), (88, 68, 4))):
-        if p >= k * 2:
-            d.ellipse([bx - r, by - r, bx + r, by + r], fill=(220, 220, 245, 200))
-    if p >= 6:
-        cx, cy = 112, 40
-        for ox, oy, r in ((-14, 2, 10), (0, -4, 13), (14, 2, 10), (0, 6, 10)):
-            d.ellipse([cx + ox - r, cy + oy - r, cx + ox + r, cy + oy + r], fill=(232, 232, 250, 230))
-        # a tiny star that moves across the dream
-        sx = cx - 12 + ((p - 6) * 2) % 26
-        star = (255, 196, 90, 255) if p % 2 else (255, 230, 160, 255)
-        d.polygon([(sx, cy - 6), (sx + 2, cy - 1), (sx + 7, cy - 1), (sx + 3, cy + 2),
-                   (sx + 5, cy + 7), (sx, cy + 4), (sx - 5, cy + 7), (sx - 3, cy + 2),
-                   (sx - 7, cy - 1), (sx - 2, cy - 1)], fill=star)
-    return im
+        t = ((s + k * n / 3) % n) / n
+        size = 14 + int(18 * t)
+        x = 126 + int(40 * t) + k * 3
+        y = 290 - int(80 * t)
+        a = int(255 * min(1.0, 5 * t) * (1 - t) ** 0.7)
+        d.text((x, y), "z", font=M.font("avenir", size), fill=(200, 200, 240, a))
 
 
-def bg_day(theme):
-    """Morning: white sky warming to peach, soft hills, a desk line under the typist."""
+def bg_day(theme=None):
+    """Morning: white sky warming to peach, soft hills, a floor for the desk and chair."""
     im = M._gradient([(0.0, (255, 255, 255)), (0.55, (253, 248, 240)), (0.85, (250, 226, 205)), (1.0, (244, 205, 178))])
     d = ImageDraw.Draw(im)
     M._hills(d, (226, 170, 140, 255), (238, 196, 170, 255))
-    d.rounded_rectangle([BOX[0] - 4, BOX[1] + 124, BOX[0] + 150, BOX[1] + 131], radius=3, fill=(190, 140, 112, 255))
+    d.rectangle([40, 388, 230, 392], fill=(206, 150, 120, 255))
     return im
 
 
-def bg_night(theme):
+def bg_night(theme=None):
     """Night: deep blue sky, stars, crescent moon, dark hills (also the always-on screen)."""
     im = M._gradient([(0.0, (6, 8, 22)), (0.6, (16, 18, 44)), (0.9, (34, 30, 66)), (1.0, (46, 36, 74))])
     d = ImageDraw.Draw(im)
@@ -168,7 +139,7 @@ def bg_night(theme):
         x, y = rnd.randrange(30, 436), rnd.randrange(30, 360)
         if 50 <= y <= 215 and 50 <= x <= 416:
             continue
-        if BOX[0] <= x <= BOX[0] + BOX[2] and BOX[1] <= y <= BOX[1] + BOX[3]:
+        if 40 <= x <= 230 and 200 <= y <= 400:
             continue
         r = rnd.choice([1, 1, 1, 2])
         c = rnd.randrange(150, 255)
@@ -176,7 +147,43 @@ def bg_night(theme):
     d.ellipse([92, 58, 132, 98], fill=(250, 236, 200, 255))
     d.ellipse([104, 52, 142, 90], fill=(10, 12, 30, 255))
     M._hills(d, (22, 20, 44, 255), (32, 28, 58, 255))
+    d.rectangle([40, 388, 230, 392], fill=(40, 34, 70, 255))
     return im
+
+
+def day_frame(s: int) -> Image.Image:
+    """Typing: hands alternate every frame, a blink now and then, code floats up."""
+    im = bg_day()
+    d = ImageDraw.Draw(im, "RGBA")
+    chair(d)
+    desk(d)
+    laptop(d, True, glow=1)
+    hand = bot(d, ORANGE[:3], eye="blink" if s == 5 else "open", arm_up=(s % 2, 1 - s % 2))
+    # tap marks under the hand that is down
+    hx = hand[0] + 4
+    d.line([(hx, 322), (hx + 5, 317)], fill=(240, 160, 120), width=2)
+    code_bits(d, s, TYPING_FRAMES)
+    return im
+
+
+def night_frame(s: int) -> Image.Image:
+    """Asleep in the chair, laptop closed, slow breathing, z's drifting away."""
+    im = bg_night()
+    d = ImageDraw.Draw(im, "RGBA")
+    chair(d)
+    desk(d)
+    laptop(d, False)
+    breathe = 2 if (s // 6) % 2 else 0
+    bot(d, (196, 104, 76), eye="closed", arm_up=(0, 0), breathe=breathe, lean=-2)
+    zs(d, s, SLEEP_FRAMES)
+    return im
+
+
+def jpeg(img: Image.Image) -> bytes:
+    import io
+    b = io.BytesIO()
+    img.convert("RGB").save(b, "JPEG", quality=90, subsampling=2, progressive=False, optimize=False)
+    return b.getvalue()
 
 
 THEME = {"name": "Claude Life", "accent": ORANGE, "text": M.rgba("#E0875F"), "dim": M.rgba("#958BA6"),
@@ -226,75 +233,68 @@ def anim_widget(x: int, y: int, w: int, h: int, res_idx: list[int], frame_ms: in
 
 def build(template: bytes):
     wf = W.parse(template)
-    preview_night = M.paint_face(wf, THEME)          # res 1 = night background (shared with always-on)
+    M.paint_face(wf, THEME)                           # res 1 = night background (shared with always-on)
     R = wf.resources
-    bg_meta = wf.tree[0].children[2].children[0].value[4:18]
 
     def add(img, cf=5):
         R.append(W.Resource(cf, img.width, img.height, W.lz4_compress(W.encode(img, cf))))
         return len(R) - 1
 
-    day_bg = add(bg_day(THEME), cf=4)
-    typing = [add(typing_frame(f)) for f in range(TYPING_FRAMES)]
-    sleeping = [add(sleeping_frame(f)) for f in range(SLEEP_FRAMES)]
+    def add_jpeg(img):
+        R.append(W.Resource(JPEG_CF, img.width, img.height, jpeg(img)))
+        return len(R) - 1
+
+    typing = [add_jpeg(day_frame(f)) for f in range(TYPING_FRAMES)]
+    sleeping = [add_jpeg(night_frame(f)) for f in range(SLEEP_FRAMES)]
 
     main = wf.tree[0]
     kids = list(main.children)
-    # kids[2] is the template's background (res 1 = our night scene): it stays as the base layer,
-    # so the face is never blank even before the watch knows sunrise/sunset.
-    day_layer = image_widget(0, 0, bg_meta, [day_bg], cond(DAY_WHEN))
-    anims = [anim_widget(BOX[0], BOX[1], BOX[2], BOX[3], typing, TYPING_MS, cond(DAY_WHEN)),
-             anim_widget(BOX[0], BOX[1], BOX[2], BOX[3], sleeping, SLEEP_MS, cond(NIGHT_WHEN))]
-    main.children = kids[:3] + [day_layer] + kids[3:] + anims
+    # kids[2] is the template's background (res 1 = night sky): it stays as the base layer, so the
+    # face is never blank before the watch knows sunrise/sunset. The two full-screen animations sit
+    # right above it, under the time and data, as in Prismatic Time.
+    anims = [anim_widget(0, 0, S, S, typing, TYPING_MS, cond(DAY_WHEN)),
+             anim_widget(0, 0, S, S, sleeping, SLEEP_MS, cond(NIGHT_WHEN))]
+    main.children = kids[:3] + anims + kids[3:]
     relink(main)
-    # always-on: night scene plus one sleeping pose (no seconds there)
+    # always-on: the sleeping scene, still
     aod = wf.tree[1]
     aod_kids = list(aod.children)
-    still = add(sleeping_frame(8))
-    aod.children = aod_kids[:2] + [image_widget(BOX[0], BOX[1], bytes(14), [still])] + aod_kids[2:]
+    still = add(night_frame(0).crop((40, 200, 232, 400)))
+    aod.children = aod_kids[:2] + [image_widget(40, 200, bytes(14), [still])] + aod_kids[2:]
     relink(aod)
 
-    # previews: day for the picker, night for always-on
-    day_prev = M.render_preview(wf, THEME, bg_day(THEME))
-    day_prev.alpha_composite(typing_frame(5), BOX[:2])
-    night_prev = M.render_preview(wf, THEME, bg_night(THEME))
-    night_prev.alpha_composite(sleeping_frame(8), BOX[:2])
+    day_prev = M.render_preview(wf, THEME, day_frame(2))
+    night_prev = M.render_preview(wf, THEME, night_frame(0))
     wf.set_image(0, day_prev.resize((R[0].w, R[0].h), Image.LANCZOS))
-    aod_prev = M.render_preview(wf, THEME, bg_night(THEME), aod_mode=True)
-    aod_prev.alpha_composite(sleeping_frame(8), BOX[:2])
+    aod_prev = M.render_preview(wf, THEME, night_frame(0), aod_mode=True)
     wf.set_image(89, aod_prev.resize((R[89].w, R[89].h), Image.LANCZOS))
     wf.set_name(THEME["name"])
 
     # build() asserts the tree length is unchanged; give it the new length
     body = b"".join(tlv(n.tag, n.value) for n in wf.tree)
     wf.tree_sec = bytes(3 + len(body))
-    return wf.build(), day_prev, night_prev
+    return wf.build(), wf, day_prev, night_prev
 
 
 def main():
     template = open(sys.argv[1], "rb").read()
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
-    blob, day, night = build(template)
+    blob, wf, day, night = build(template)
     open(os.path.join(out, "ClaudeLife.bin"), "wb").write(blob)
     day.save(os.path.join(out, "ClaudeLife.png"))
     night.save(os.path.join(out, "ClaudeLife_night.png"))
     w2 = W.parse(blob)
+    import io
     for r in w2.resources:
-        W.lz4_decompress(r.data, W.raw_size(r.cf, r.w, r.h))
+        if r.cf == JPEG_CF:
+            Image.open(io.BytesIO(r.data)).load()
+        else:
+            W.lz4_decompress(r.data, W.raw_size(r.cf, r.w, r.h))
     print(f"ClaudeLife.bin: {len(blob)} bytes, {len(w2.resources)} pictures, id {W.dial_id(w2.name)}")
-    # animated previews for people (GIF, one frame per second)
-    for name, bgf, fr, count, ms in (("day", bg_day, typing_frame, TYPING_FRAMES, TYPING_MS),
-                                     ("night", bg_night, sleeping_frame, SLEEP_FRAMES, SLEEP_MS)):
-        base = (day if name == "day" else night)
-        frames = []
-        for s in range(count):
-            im = base.copy()
-            # repaint the animated corner from the clean background
-            clean = bgf(THEME).crop((BOX[0], BOX[1], BOX[0] + BOX[2], BOX[1] + BOX[3]))
-            im.paste(clean, BOX[:2])
-            im.alpha_composite(fr(s), BOX[:2])
-            frames.append(im.convert("RGB").resize((300, 300), Image.LANCZOS))
+    # animated previews at the real frame timing
+    for name, fr, count, ms in (("day", day_frame, TYPING_FRAMES, TYPING_MS), ("night", night_frame, SLEEP_FRAMES, SLEEP_MS)):
+        frames = [M.render_preview(wf, THEME, fr(s)).convert("RGB").resize((300, 300), Image.LANCZOS) for s in range(count)]
         frames[0].save(os.path.join(out, f"ClaudeLife_{name}.gif"), save_all=True, append_images=frames[1:], duration=ms, loop=0)
 
 

@@ -74,7 +74,10 @@ class NotifyListener : NotificationListenerService() {
         }
         val body = if (isCall) (text.ifEmpty { "Incoming call" }) else text
         if (isCall) AppLog.add("incoming call from $pkg: sending alert to watch")
-        val payload = Features.notification(Features.iconFor(pkg, isCall), n.`when`.takeIf { it > 0 }?.div(1000) ?: (now / 1000), shownTitle, body)
+        // The time stamp also identifies the notification when the watch sends a quick reply.
+        val stamp = QuickReplyBridge.uniqueTime(n.`when`.takeIf { it > 0 }?.div(1000) ?: (now / 1000))
+        if (!isCall) QuickReplyBridge.replyAction(n)?.let { QuickReplyBridge.remember(stamp, shownTitle, pkg, it) }
+        val payload = Features.notification(Features.iconFor(pkg, isCall), stamp, shownTitle, body)
         send(payload, appName)
     }
 

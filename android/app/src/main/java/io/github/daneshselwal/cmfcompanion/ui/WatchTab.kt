@@ -54,20 +54,50 @@ import io.github.daneshselwal.cmfcompanion.protocol.WatchAlarm
 import io.github.daneshselwal.cmfcompanion.sync.WatchLink
 import io.github.daneshselwal.cmfcompanion.protocol.WatchContact
 
-private enum class Page(val title: String, val sub: String) {
-    HOME("Watch", ""),
-    NOTIFICATIONS("Notifications", "Messages, calls and app alerts on the watch"),
-    HEALTH("Health monitoring", "All-day heart rate, SpO₂, stress, alerts"),
-    ALARMS("Alarms", "Wake-up and repeating alarms"),
-    FACES("Watch faces", "Install a watch-face file"),
-    REMINDERS("Reminders", "Stand up and drink water"),
-    DISPLAY("Display & units", "Raise to wake, time format, units, goal"),
-    WEATHER("Weather", "Forecast on the watch"),
-    CONTACTS("Contacts", "Favourite contacts on the watch"),
-    MUSIC("Music & find phone", "Control music, ring your phone"),
-    CLAUDE("Claude", "Let Claude read your health data"),
-    APPEARANCE("Appearance", "Light, dark or follow the phone"),
-    ADVANCED("Advanced", "Key, log, forget watch"),
+private enum class Page(val title: String, val sub: String, val glyph: String) {
+    HOME("Watch", "", ""),
+    // On your wrist
+    FACES("Watch faces", "Install, order and switch faces", "◐"),
+    CARDS("Cards", "Order of the cards beside the face", "▤"),
+    WORLD_CLOCK("World clock", "Cities and their time", "◎"),
+    WORKOUTS("Workouts", "Workout list and auto-detection", "▲"),
+    DISPLAY("Display & units", "Raise to wake, time format, units, goal", "☀"),
+    // Phone link
+    NOTIFICATIONS("Notifications", "Messages, calls and app alerts", "◉"),
+    QUICK_REPLIES("Quick replies", "Answer messages from the watch", "❝"),
+    CALLS("Calls & Bluetooth audio", "Talk on the watch, voice assistant", "✆"),
+    MUSIC("Music & find phone", "Control music, ring your phone", "♫"),
+    CAMERA("Camera remote", "Take photos from the watch", "◘"),
+    CONTACTS("Contacts", "Favourite contacts on the watch", "☺"),
+    // Health
+    HEALTH("Health monitoring", "Heart rate, SpO₂, stress, vitality, alerts", "♥"),
+    SLEEP("Sleep & do not disturb", "Sleep goal, silence the watch", "☾"),
+    REMINDERS("Reminders", "Stand up and drink water", "◷"),
+    WOMEN("Women's health", "Cycle tracking on the watch", "✿"),
+    // Plan
+    ALARMS("Alarms", "Wake-up and repeating alarms", "⏰"),
+    TODO("To-do", "Tasks with reminders on the watch", "✓"),
+    WEATHER("Weather", "Forecast on the watch", "☁"),
+    // App
+    CLAUDE("Claude", "Let Claude read your health data", "✳"),
+    APPEARANCE("Appearance", "Light, dark or follow the phone", "◑"),
+    ADVANCED("Advanced", "Key, log, forget watch", "⚙"),
+}
+
+private val GROUPS: List<Pair<String, List<Page>>> = listOf(
+    "On your wrist" to listOf(Page.FACES, Page.CARDS, Page.WORLD_CLOCK, Page.WORKOUTS, Page.DISPLAY),
+    "Phone link" to listOf(Page.NOTIFICATIONS, Page.QUICK_REPLIES, Page.CALLS, Page.MUSIC, Page.CAMERA, Page.CONTACTS),
+    "Health" to listOf(Page.HEALTH, Page.SLEEP, Page.REMINDERS, Page.WOMEN),
+    "Plan" to listOf(Page.ALARMS, Page.TODO, Page.WEATHER),
+    "App" to listOf(Page.CLAUDE, Page.APPEARANCE, Page.ADVANCED),
+)
+
+private fun groupColor(group: String) = when (group) {
+    "On your wrist" -> Palette.Accent
+    "Phone link" -> Palette.Spo2
+    "Health" -> Palette.Heart
+    "Plan" -> Palette.Steps
+    else -> Palette.Dim
 }
 
 @Composable
@@ -87,14 +117,33 @@ fun WatchTab(
         if (page == Page.HOME) {
             Header("Watch", vm.info.name ?: "Not connected", vm, onSync)
             if (!vm.paired) ConnectCard(vm, onConnect) else DeviceCard(vm, onSync)
+            if (vm.paired) QuickSwitches(vm)
             val ctx = LocalContext.current
-            MenuRow("Permissions & setup", if (Perms.allEssential(ctx)) "Everything allowed" else "Something still needs allowing", onOpenSetup)
-            Page.entries.drop(1).forEach { p ->
-                if (vm.paired || p == Page.CLAUDE || p == Page.ADVANCED || p == Page.APPEARANCE) MenuRow(p.title, p.sub) { page = p }
+            val allowed = Perms.allEssential(ctx)
+            if (!allowed) MenuGroup("Setup") {
+                MenuItem("!", Palette.Accent, "Permissions & setup", "Something still needs allowing", last = true, badge = "1", onClick = onOpenSetup)
+            }
+            GROUPS.forEach { (group, pages) ->
+                val shown = pages.filter { vm.paired || it == Page.CLAUDE || it == Page.ADVANCED || it == Page.APPEARANCE }
+                if (shown.isNotEmpty()) MenuGroup(group) {
+                    shown.forEachIndexed { i, p ->
+                        MenuItem(p.glyph, groupColor(group), p.title, p.sub, last = i == shown.lastIndex && !(group == "App" && allowed)) { page = p }
+                    }
+                    if (group == "App" && allowed) MenuItem("✓", Palette.Steps, "Permissions & setup", "Everything allowed", last = true, onClick = onOpenSetup)
+                }
             }
         } else {
-            TextButton(onClick = { page = Page.HOME }) { Text("‹ Watch") }
-            Text(page.title, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { page = Page.HOME }) { Text("‹ Watch") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val group = GROUPS.firstOrNull { page in it.second }?.first ?: "App"
+                IconBadge(page.glyph, groupColor(group), 44.dp)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(page.title, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Text(page.sub, color = Palette.Dim, fontSize = 13.sp)
+                }
+            }
             if (vm.status.isNotEmpty()) Text(vm.status, color = Palette.Dim, fontSize = 12.sp)
             if (settingsVersion >= 0) when (page) {
                 Page.NOTIFICATIONS -> NotificationsPage(vm)
@@ -108,6 +157,15 @@ fun WatchTab(
                 Page.MUSIC -> MusicPage(vm)
                 Page.CLAUDE -> ClaudePage(vm)
                 Page.ADVANCED -> AdvancedPage(vm, onCheck, onPickKeyFile)
+                Page.CARDS -> CardsPage(vm)
+                Page.WORLD_CLOCK -> WorldClockPage(vm)
+                Page.WORKOUTS -> WorkoutsPage(vm)
+                Page.QUICK_REPLIES -> QuickRepliesPage(vm)
+                Page.CALLS -> CallsPage(vm)
+                Page.CAMERA -> CameraPage(vm)
+                Page.SLEEP -> SleepDndPage(vm)
+                Page.WOMEN -> WomenHealthPage(vm)
+                Page.TODO -> TodoPage(vm)
                 Page.APPEARANCE -> Panel {
                     listOf("light" to "Light", "dark" to "Dark", "system" to "Follow the phone").forEach { (k, label) ->
                         Row(Modifier.fillMaxWidth().clickable { vm.chooseTheme(k) }, verticalAlignment = Alignment.CenterVertically) {
@@ -123,47 +181,76 @@ fun WatchTab(
     }
 }
 
+/** Do not disturb and raise-to-wake right on the home screen. */
 @Composable
-private fun DeviceCard(vm: WatchViewModel, onSync: () -> Unit) {
+private fun QuickSwitches(vm: WatchViewModel) {
+    val x by vm.extras.collectAsState()
     val connected by vm.connected.collectAsState()
-    LaunchedEffect(connected) { vm.refreshInfo() }
-    Panel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val b = vm.info.battery
-            Ring((b ?: 0) / 100f, if ((b ?: 100) <= 20) Palette.Heart else Palette.Steps, 84.dp, 9.dp) {
-                Text(b?.let { "$it%" } ?: "—", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-            }
-            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(vm.info.name ?: "CMF watch", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (connected) Palette.Steps else Palette.Dim))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (connected) "Connected" else "Not connected", color = Palette.Dim, fontSize = 13.sp)
-                    if (vm.info.charging) Text(" · charging", color = Palette.Dim, fontSize = 13.sp)
-                }
-                Text("Firmware ${vm.info.firmware ?: "—"}", color = Palette.Dim, fontSize = 13.sp)
-                vm.info.seenAt?.let { Text("Last seen ${vm.day(it)} ${vm.time(it)}", color = Palette.Dim, fontSize = 13.sp) }
-            }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        QuickTile(Modifier.weight(1f), "☾", "Do not disturb", x.dnd, enabled = connected && !vm.busy && x.dnd != null) {
+            val v = !(x.dnd ?: false)
+            vm.extra("Do not disturb") { io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.setDnd(this, v) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = !vm.busy, onClick = { vm.findWatch() }) { Text("Find watch") }
-            OutlinedButton(enabled = !vm.busy, onClick = { vm.createReport() }) { Text("Watch report") }
+        QuickTile(Modifier.weight(1f), "☀", "Raise to wake", vm.settings.liftToWake, enabled = true) {
+            val v = !vm.settings.liftToWake
+            vm.change { liftToWake = v }
         }
-        Text("Watch report reads everything the watch exposes (about 1 minute) and saves it to Downloads. It changes nothing on the watch.", color = Palette.Dim, fontSize = 12.sp)
-        Toggle("Stay connected", "Needed for notifications, music and find phone (like Nothing X)", vm.settings.keepConnected) { vm.setKeepConnected(it) }
     }
 }
 
 @Composable
-private fun MenuRow(title: String, sub: String, onClick: () -> Unit) {
-    Panel(Modifier.clickable(onClick = onClick)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.Medium)
-                Text(sub, color = Palette.Dim, fontSize = 12.sp)
-            }
-            Text("›", color = Palette.Dim, fontSize = 22.sp)
+private fun QuickTile(modifier: Modifier, glyph: String, label: String, on: Boolean?, enabled: Boolean, onClick: () -> Unit) {
+    val active = on == true
+    Row(
+        modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
+            .background(if (active) Palette.Text else Palette.Card)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(glyph, color = if (active) Palette.Bg else Palette.Text, fontSize = 18.sp)
+        Column(Modifier.padding(start = 10.dp)) {
+            Text(label, color = if (active) Palette.Bg else Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(
+                when (on) { true -> "On"; false -> "Off"; null -> "Tap Refresh" },
+                color = if (active) Palette.Bg.copy(alpha = 0.7f) else Palette.Dim, fontSize = 11.sp,
+            )
         }
+    }
+}
+
+@Composable
+private fun DeviceCard(vm: WatchViewModel, onSync: () -> Unit) {
+    val connected by vm.connected.collectAsState()
+    LaunchedEffect(connected) { vm.refreshInfo() }
+    Panel(decor = Modifier.dotGrid(Palette.Line)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val b = vm.info.battery
+            Ring((b ?: 0) / 100f, if ((b ?: 100) <= 20) Palette.Heart else Palette.Steps, 92.dp, 9.dp) {
+                BigValue(b?.toString() ?: "—", "%", size = 22.sp)
+            }
+            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(vm.info.name ?: "CMF watch", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Row(
+                    Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background((if (connected) Palette.Steps else Palette.Dim).copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (connected) Palette.Steps else Palette.Dim))
+                    Spacer(Modifier.width(6.dp))
+                    Text((if (connected) "Connected" else "Not connected") + if (vm.info.charging) " · charging" else "", fontSize = 12.sp)
+                }
+                Text("Firmware ${vm.info.firmware ?: "—"}", color = Palette.Dim, fontSize = 12.sp)
+                vm.info.seenAt?.let { Text("Last seen ${vm.day(it)} ${vm.time(it)}", color = Palette.Dim, fontSize = 12.sp) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Find watch", false) { if (!vm.busy) vm.findWatch() }
+            Chip("Sync now", false) { if (!vm.busy) onSync() }
+            Chip("Watch report", false) { if (!vm.busy) vm.createReport() }
+        }
+        Toggle("Stay connected", "Needed for notifications, music, quick replies and find phone", vm.settings.keepConnected) { vm.setKeepConnected(it) }
     }
 }
 
@@ -228,11 +315,18 @@ private fun MutedAppsPanel(vm: WatchViewModel) {
 
 @Composable
 private fun HealthPage(vm: WatchViewModel) {
+    LaunchedEffect(Unit) { vm.readExtrasIfStale() }
     Panel {
         SectionTitle("All-day monitoring")
         Toggle("Heart rate", "Continuous heart rate through the day", vm.monitorHr) { vm.setMonitoring(hr = it) }
         Toggle("Blood oxygen (SpO₂)", "Periodic SpO₂, mostly while still / asleep", vm.monitorSpo2) { vm.setMonitoring(spo2 = it) }
         Toggle("Stress", "Stress estimate from heart-rate variability", vm.monitorStress) { vm.setMonitoring(stress = it) }
+        val x by vm.extras.collectAsState()
+        x.vitality?.let { v ->
+            Toggle("Vitality score", "The watch's daily activity score from heart-rate zones", v) { on ->
+                vm.extra("Vitality") { io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.setVitality(this, on) }
+            }
+        }
         Text("Sleep is always tracked when you wear the watch to bed. More monitoring uses more battery.", color = Palette.Dim, fontSize = 11.sp)
     }
     Panel {
@@ -331,6 +425,7 @@ private fun FacesPage(vm: WatchViewModel) {
             color = Palette.Dim, fontSize = 12.sp,
         )
     }
+    FaceOrderPanel(vm, onWatch)
     if (faces.isNotEmpty()) {
         Panel {
             SectionTitle("Made for you")
@@ -357,8 +452,9 @@ private fun FacesPage(vm: WatchViewModel) {
     }
     Panel {
         Text(
-            "Or install your own CMF Watch Pro 2 watch-face file (.bin). The app checks the file's structure and checksums first, " +
-                "so firmware or other files are never sent.",
+            "Or install a CMF Watch Pro 2 watch-face file (.bin). To put Nothing's original faces back (Sun Circle, Prismatic Time, " +
+                "SlopeTime, Dichotomy, Activity Mood, Multifunction), choose a Nothing_….bin file from Downloads. The app checks the " +
+                "file's structure and checksums first, so firmware or other files are never sent.",
             color = Palette.Dim, fontSize = 13.sp,
         )
         Button(enabled = !vm.busy && vm.faceProgress == null, onClick = { error = null; pick.launch(arrayOf("*/*")) }) { Text("Choose watch-face file") }
@@ -581,7 +677,7 @@ private fun AdvancedPage(vm: WatchViewModel, onCheck: () -> Unit, onPickKeyFile:
 }
 
 @Composable
-private fun Toggle(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title)
@@ -592,7 +688,7 @@ private fun Toggle(title: String, sub: String, checked: Boolean, onChange: (Bool
 }
 
 @Composable
-private fun Stepper(title: String, value: Int, unit: String, min: Int, max: Int, step: Int, offText: String? = null, onChange: (Int) -> Unit) {
+internal fun Stepper(title: String, value: Int, unit: String, min: Int, max: Int, step: Int, offText: String? = null, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title)

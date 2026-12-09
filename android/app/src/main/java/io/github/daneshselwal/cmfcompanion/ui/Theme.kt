@@ -3,12 +3,15 @@ package io.github.daneshselwal.cmfcompanion.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,10 +106,10 @@ fun AppTheme(mode: String = "light", content: @Composable () -> Unit) {
 
 /** Rounded card used everywhere (hairline border in light mode). */
 @Composable
-fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun Panel(modifier: Modifier = Modifier, decor: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Column(
-        modifier.fillMaxWidth().clip(shape).background(Palette.Card)
+        modifier.fillMaxWidth().clip(shape).background(Palette.Card).then(decor)
             .then(if (Palette.isDark) Modifier else Modifier.border(1.dp, Palette.Line, shape))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -191,3 +194,88 @@ fun KeyValue(label: String, value: String, valueColor: Color = Palette.Text) {
         Text(value, color = valueColor, fontSize = 14.sp)
     }
 }
+
+// ---------------------------------------------------------------- menus and small pieces
+
+/** A round tinted badge holding one symbol (menu icons). */
+@Composable
+fun IconBadge(glyph: String, color: Color, size: androidx.compose.ui.unit.Dp = 38.dp) {
+    androidx.compose.foundation.layout.Box(
+        Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape).background(color.copy(alpha = if (Palette.isDark) 0.22f else 0.12f)),
+        contentAlignment = Alignment.Center,
+    ) { Text(glyph, color = color, fontSize = (size.value * 0.45f).sp, fontWeight = FontWeight.Bold) }
+}
+
+/** A titled group of menu rows on one card, separated by hairlines. */
+@Composable
+fun MenuGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SectionTitle(title, Modifier.padding(start = 6.dp, top = 6.dp))
+        val shape = RoundedCornerShape(24.dp)
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(Palette.Card)
+                .then(if (Palette.isDark) Modifier else Modifier.border(1.dp, Palette.Line, shape))
+                .padding(vertical = 4.dp),
+            content = content,
+        )
+    }
+}
+
+/** One row of a [MenuGroup]: badge, title, one-line summary, chevron. */
+@Composable
+fun MenuItem(glyph: String, color: Color, title: String, sub: String, last: Boolean = false, badge: String? = null, onClick: () -> Unit) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconBadge(glyph, color)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                Text(sub, color = Palette.Dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+            badge?.let {
+                Text(
+                    it, color = Palette.OnAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.Accent).padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+                androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
+            }
+            Text("›", color = Palette.Dim, fontSize = 22.sp)
+        }
+        if (!last) androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().padding(start = 64.dp).height(1.dp).background(Palette.Line),
+        )
+    }
+}
+
+/** Pill-shaped choice chip. */
+@Composable
+fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Text(
+        text,
+        color = if (selected) Palette.OnAccent else Palette.Text,
+        fontSize = 13.sp,
+        modifier = modifier.clip(RoundedCornerShape(50))
+            .background(if (selected) Palette.Accent else Palette.CardHi)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
+
+/** Small explanatory text used under settings. */
+@Composable
+fun Hint(text: String, color: Color = Palette.Dim) = Text(text, color = color, fontSize = 12.sp, lineHeight = 16.sp)
+
+/** Faint dot grid, the Nothing look, drawn behind hero cards. */
+fun Modifier.dotGrid(color: Color, step: androidx.compose.ui.unit.Dp = 14.dp): Modifier = this.then(
+    Modifier.drawBehind {
+        val s = step.toPx()
+        var y = s / 2
+        while (y < size.height) {
+            var x = s / 2
+            while (x < size.width) { drawCircle(color, radius = 1.2f * density, center = Offset(x, y)); x += s }
+            y += s
+        }
+    },
+)

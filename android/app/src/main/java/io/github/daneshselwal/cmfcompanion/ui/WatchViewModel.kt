@@ -301,4 +301,46 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshInfo() {
         info = sync.info()
     }
+
+    // ---------------- extra watch features (read first, write on change) ----------------
+
+    val extras = io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.state.also {
+        io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.load(app)
+    }
+
+    /** Read everything from the watch. Pages call this when they open and the last reading is old. */
+    fun readExtras(quiet: Boolean = false) {
+        if (busy) return
+        run("Reading the watch") {
+            io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.read(getApplication())
+            resultMessage = if (quiet) "" else "Read from the watch"
+            null
+        }
+    }
+
+    /** Read automatically if connected and the last reading is over [maxAgeSec] old. */
+    fun readExtrasIfStale(maxAgeSec: Long = 300) {
+        val age = System.currentTimeMillis() / 1000 - extras.value.readAt
+        if (connected.value && age > maxAgeSec) readExtras(quiet = true)
+    }
+
+    /** Run one extra-feature change; failures show in the status line. */
+    fun extra(label: String, block: suspend android.content.Context.() -> Unit) = run(label) {
+        getApplication<Application>().block()
+        resultMessage = "$label: saved on the watch"
+        null
+    }
+
+    fun openCameraRemote(open: () -> Unit) = run("Camera remote") {
+        open()
+        io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.cameraOpened()
+        resultMessage = "Camera open: press the shutter on the watch"
+        null
+    }
+
+    fun setFaceOrder(ids: List<Long>, showIndex: Int) = run("Face order") {
+        io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.setFaceOrder(getApplication(), ids, showIndex)
+        resultMessage = "Face order saved on the watch"
+        null
+    }
 }

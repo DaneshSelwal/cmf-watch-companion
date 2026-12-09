@@ -150,7 +150,7 @@ class WatchConnection(private val context: Context, private val log: (String) ->
                         latestBattery = b
                         onBattery?.invoke(b)
                     }
-                    Cmd.FIND_PHONE, Cmd.MUSIC_BUTTON, Cmd.MUSIC_INFO_ACK -> onEvent?.invoke(m)
+                    Cmd.FIND_PHONE, Cmd.MUSIC_BUTTON, Cmd.MUSIC_INFO_ACK, Cmd.QUICK_REPLY_EVENT -> onEvent?.invoke(m)
                     else -> incoming.trySend(m)
                 }
             }
@@ -245,6 +245,29 @@ class WatchConnection(private val context: Context, private val log: (String) ->
         for (frame in Frame.encode(cmd, payload, key, minOf(mtu, mtuCap))) {
             op { gatt!!.writeCharacteristic(c, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS }
         }
+    }
+
+    /** Send [cmd] and wait for the first of [replies] (read-first feature screens). */
+    suspend fun request(cmd: Cmd, payload: ByteArray, vararg replies: Cmd, timeoutMs: Long = 5_000): Message {
+        drain()
+        send(cmd, payload)
+        return waitFor(*replies, timeoutMs = timeoutMs)
+    }
+
+    /**
+     * Send list data for a paged command ([Cmd.PAGED]) as "set" pages, one page per write, waiting
+     * for the watch's answer after each page as its handler sends one. True if every page was accepted.
+     */
+    suspend fun sendPaged(cmd: Cmd, ack: Cmd, data: ByteArray): Boolean {
+        require(cmd in Cmd.PAGED)
+        val c = characteristic(Uuids.CMD_SERVICE, Uuids.CMD_WRITE)
+        drain()
+        var ok = true
+        for (frame in Frame.encode(cmd, data, key, mtu, pageOp = 1)) {
+            op { gatt!!.writeCharacteristic(c, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS }
+            ok = waitFor(ack, timeoutMs = 5_000).payload.firstOrNull() == 0.toByte() && ok
+        }
+        return ok
     }
 
     /** Drop queued messages nobody asked for (between operations on a long-lived link). */

@@ -66,6 +66,17 @@ class FeaturesTest {
         assertEquals(1_700_000_000, ByteBuffer.wrap(p, 63 + 48 + 32, 4).order(ByteOrder.LITTLE_ENDIAN).int)
     }
 
+    @Test fun weatherCarriesAqi() {
+        val w = WeatherNow(
+            "Delhi", 31, 40, 10, true, 1,
+            List(7) { WeatherDay(1, 33, 22, aqi = 150 + it) },
+            emptyList(), aqi = 312,
+        )
+        val p = Features.weather(w, 1_700_000_000L)
+        assertEquals(312, ByteBuffer.wrap(p, 5, 2).order(ByteOrder.BIG_ENDIAN).short.toInt())
+        assertEquals(151, ByteBuffer.wrap(p, 9 + 5, 2).order(ByteOrder.BIG_ENDIAN).short.toInt()) // day 2
+    }
+
     @Test fun wmoMapping() {
         assertEquals(1, Features.wmoToCmf(0))
         assertEquals(23, Features.wmoToCmf(0, isDay = false))

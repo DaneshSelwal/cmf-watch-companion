@@ -19,6 +19,7 @@ object MediaBridge {
     private var controller: MediaController? = null
     private var appContext: Context? = null
     private var lastSentKey: String? = null
+    private var component: ComponentName? = null
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> pick(list) }
 
@@ -32,6 +33,7 @@ object MediaBridge {
         appContext = context.applicationContext
         val m = context.getSystemService(MediaSessionManager::class.java)
         manager = m
+        this.component = component
         runCatching {
             m.addOnActiveSessionsChangedListener(sessionsListener, component)
             pick(m.getActiveSessions(component))
@@ -76,15 +78,29 @@ object MediaBridge {
         WatchLink.post("music info", connectIfNeeded = false) { it.send(Cmd.MUSIC_INFO_SET, payload) }
     }
 
+    /** Re-read the phone's media sessions now (the listener can miss a player that started later). */
+    private fun refresh() {
+        val m = manager ?: return
+        val comp = component ?: return
+        runCatching { pick(m.getActiveSessions(comp)) }
+    }
+
     fun handle(context: Context, button: MusicButton) {
-        val t = controller?.transportControls
+        refresh()
+        val c = controller
+        val t = c?.transportControls
+        val playing = c?.playbackState?.state == PlaybackState.STATE_PLAYING
         io.github.daneshselwal.cmfcompanion.sync.AppLog.add(
-            "watch music button $button" + if (t == null && button != MusicButton.VOLUME_UP && button != MusicButton.VOLUME_DOWN) " (no music app is open on the phone)" else "",
+            "watch music button $button" + when {
+                manager == null -> " (notification access not active: music control needs it)"
+                t == null && button != MusicButton.VOLUME_UP && button != MusicButton.VOLUME_DOWN -> " (no music app is open on the phone)"
+                else -> " → ${c?.packageName}, ${if (playing) "playing" else "paused"}"
+            },
         )
         val audio = context.getSystemService(AudioManager::class.java)
         when (button) {
-            MusicButton.PLAY -> t?.play()
-            MusicButton.PAUSE -> t?.pause()
+            // The watch's play/pause button can be out of step with the phone: act on the real state.
+            MusicButton.PLAY, MusicButton.PAUSE -> if (playing) t?.pause() else t?.play()
             MusicButton.NEXT -> t?.skipToNext()
             MusicButton.PREVIOUS -> t?.skipToPrevious()
             MusicButton.VOLUME_UP -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)

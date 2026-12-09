@@ -122,6 +122,18 @@ class WatchReport(private val ctx: Context, private val dao: HealthDao) {
                 Triple(Cmd.CONTACTS_GET, listOf(byteArrayOf(Auth.A5), byteArrayOf(0x00), ByteArray(0)), "Contacts (digits masked)"),
                 Triple(Cmd.STANDING_REMINDER_GET, listOf(byteArrayOf(Auth.A5), byteArrayOf(0x00), ByteArray(0)), "Stand reminder"),
                 Triple(Cmd.WATER_REMINDER_GET, listOf(byteArrayOf(Auth.A5), byteArrayOf(0x00), ByteArray(0)), "Water reminder"),
+                // Read-only gets decoded from firmware 1.0.0.73 ([00] = get).
+                Triple(Cmd.DO_NOT_DISTURB_GET, listOf(ByteArray(0)), "Do not disturb"),
+                Triple(Cmd.SPORTS_GET, listOf(ByteArray(0)), "Workout list"),
+                Triple(Cmd.VITALITY, listOf(byteArrayOf(0x00)), "Vitality"),
+                Triple(Cmd.SPORT_DETECT, listOf(byteArrayOf(0x00)), "Workout detection"),
+                Triple(Cmd.SLEEP_TARGET, listOf(byteArrayOf(0x00)), "Sleep goal"),
+                Triple(Cmd.WORLD_CLOCK, listOf(byteArrayOf(0x00)), "World clock"),
+                Triple(Cmd.CARDS, listOf(byteArrayOf(0x00)), "Cards"),
+                Triple(Cmd.WOMEN_HEALTH, listOf(byteArrayOf(0x00)), "Women's health"),
+                Triple(Cmd.TODO, listOf(byteArrayOf(0x00)), "To-do list"),
+                Triple(Cmd.QUICK_REPLIES, listOf(byteArrayOf(0x00)), "Quick replies"),
+                Triple(Cmd.CAMERA, listOf(byteArrayOf(0x00)), "Camera state"),
             )
             for ((cmd, payloads, label) in probes) {
                 status("Report: asking for $label…")
@@ -141,7 +153,7 @@ class WatchReport(private val ctx: Context, private val dao: HealthDao) {
             c.seen.toSortedMap().forEach { (name, p) ->
                 val shown = if (name.startsWith("CONTACTS")) p.map { if (it in 0x30..0x39) '#'.code.toByte() else it }.toByteArray() else p
                 line("$name ${shown.size} B: ${hex(shown)}")
-                if (name == "UNKNOWN ffff/a055") io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(p)?.let {
+                if (name == "FACE_LIST") io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(p)?.let {
                     line("  → face list: ${it.count} listed, capacity ${it.capacity}, ids ${it.ids}")
                 }
             }

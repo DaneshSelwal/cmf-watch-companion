@@ -48,17 +48,27 @@ object Frame {
 
     fun isEncrypted(cmd: Cmd?): Boolean = cmd == null || cmd !in Cmd.PLAINTEXT
 
-    /** Build the GATT writes that carry [payload] for [cmd]. */
-    fun encode(cmd: Cmd, payload: ByteArray = ByteArray(0), key: ByteArray? = null, mtu: Int = DEFAULT_MTU): List<ByteArray> {
+    /** Largest page of list data the watch takes in one paged frame (its own pages are 200 bytes). */
+    const val PAGE_DATA = 200
+
+    /**
+     * Build the GATT writes that carry [payload] for [cmd]. With [pageOp] the payload is list data
+     * for a paged command ([Cmd.PAGED]): it is cut into pages of at most [PAGE_DATA] bytes and every
+     * page starts with the op byte, as the watch expects (it strips that byte from each page).
+     */
+    fun encode(cmd: Cmd, payload: ByteArray = ByteArray(0), key: ByteArray? = null, mtu: Int = DEFAULT_MTU, pageOp: Byte? = null): List<ByteArray> {
         if (cmd in Cmd.BLOCKED) throw DangerousCommandException(cmd)
         val writeMax = maxWriteChunk(mtu)
         val bodies: List<ByteArray> = if (isEncrypted(cmd)) {
             if (key == null || key.size != 16) throw ProtocolException("${cmd.name} needs a 16-byte key")
-            if (payload.isEmpty()) {
+            val maxPlain = ((writeMax - HEADER_SIZE) / 16) * 16 - 4 - 1
+            if (maxPlain < 1) throw ProtocolException("MTU $mtu too small for an encrypted frame")
+            if (pageOp != null) {
+                val pages = if (payload.isEmpty()) listOf(ByteArray(0)) else split(payload, minOf(PAGE_DATA, maxPlain - 1))
+                pages.map { byteArrayOf(pageOp) + it }.map { aesEncrypt(it + crc32le(it), key) }
+            } else if (payload.isEmpty()) {
                 listOf(ByteArray(0))
             } else {
-                val maxPlain = ((writeMax - HEADER_SIZE) / 16) * 16 - 4 - 1
-                if (maxPlain < 1) throw ProtocolException("MTU $mtu too small for an encrypted frame")
                 split(payload, maxPlain).map { aesEncrypt(it + crc32le(it), key) }
             }
         } else {
@@ -156,13 +166,15 @@ class FrameDecoder(var key: ByteArray? = null, private val log: (String) -> Unit
             else -> body
         }
         if (count <= 1) return Message(cmd, cmd1, cmd2, chunk)
+        // Paged lists repeat the op byte at the start of every page: keep it only once.
+        val part = if (cmd in Cmd.PAGED && index > 1 && chunk.isNotEmpty()) chunk.copyOfRange(1, chunk.size) else chunk
 
         var (expected, acc) = chunks[codes] ?: (1 to ByteArrayOutputStream())
         if (index != expected) {
             if (index != 1) return null
             acc = ByteArrayOutputStream()
         }
-        acc.write(chunk)
+        acc.write(part)
         if (index < count) {
             chunks[codes] = (index + 1) to acc
             return null

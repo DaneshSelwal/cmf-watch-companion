@@ -9,7 +9,7 @@ data class WatchAlarm(val hour: Int, val minute: Int, val enabled: Boolean = tru
 data class WatchContact(val name: String, val number: String)
 
 /** One day of weather for the watch, in °C. [condition] is a CMF icon code (see [Features.wmoToCmf]). */
-data class WeatherDay(val condition: Int, val maxC: Int, val minC: Int, val humidity: Int = 0, val uv: Int = 0, val sunrise: Long = 0, val sunset: Long = 0)
+data class WeatherDay(val condition: Int, val maxC: Int, val minC: Int, val humidity: Int = 0, val uv: Int = 0, val sunrise: Long = 0, val sunset: Long = 0, val aqi: Int = 0)
 
 data class WeatherNow(
     val location: String,
@@ -20,6 +20,8 @@ data class WeatherNow(
     val condition: Int,
     val days: List<WeatherDay>,          // today first
     val hourly: List<Triple<Long, Int, Int>>, // (unix seconds, °C, CMF condition)
+    /** US air-quality index now (0 = unknown). */
+    val aqi: Int = 0,
 )
 
 enum class MusicButton { PLAY, PAUSE, NEXT, PREVIOUS, VOLUME_UP, VOLUME_DOWN }
@@ -158,17 +160,17 @@ object Features {
         return if (isDay) c else when (c) { 1 -> 23; 26 -> 24; 25 -> 22; else -> c }
     }
 
-    /** WEATHER_SET_1 for the Pro 2 (199 bytes, the size Nothing X sends): 7 days, 24 hours, place, sun times. */
+    /** WEATHER_SET_1 for the Pro 2 (199 bytes, the size Nothing X sends): 7 days, 24 hours, place, sun times. AQI is u16 BE after humidity (Gadgetbridge). */
     fun weather(w: WeatherNow, now: Long): ByteArray {
         val buf = ByteBuffer.allocate(7 * 9 + 24 * 2 + 32 + 7 * 8).order(ByteOrder.BIG_ENDIAN)
         fun t(c: Int) = (c + 100).coerceIn(1, 255).toByte()
         val today = w.days.firstOrNull()
         buf.put(w.condition.toByte()).put(t(w.tempC)).put(t(today?.maxC ?: w.tempC)).put(t(today?.minC ?: w.tempC))
-            .put(w.humidity.toByte()).putShort(0).put((today?.uv ?: 0).toByte()).put(w.windKmh.coerceIn(0, 255).toByte())
+            .put(w.humidity.toByte()).putShort(w.aqi.coerceIn(0, 999).toShort()).put((today?.uv ?: 0).toByte()).put(w.windKmh.coerceIn(0, 255).toByte())
         for (i in 1..6) {
             val d = w.days.getOrNull(i)
             if (d != null) {
-                buf.put(d.condition.toByte()).put(t(d.maxC)).put(t(d.maxC)).put(t(d.minC)).put(d.humidity.toByte()).putShort(0).put(d.uv.toByte()).put(0)
+                buf.put(d.condition.toByte()).put(t(d.maxC)).put(t(d.maxC)).put(t(d.minC)).put(d.humidity.toByte()).putShort(d.aqi.coerceIn(0, 999).toShort()).put(d.uv.toByte()).put(0)
             } else {
                 buf.put(0).put(1).put(1).put(1).put(0).putShort(0).put(0).put(0)
             }

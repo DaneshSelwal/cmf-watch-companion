@@ -134,6 +134,7 @@ object WatchLink {
                 else -> Features.musicButton(m.payload)?.let { MediaBridge.handle(app, it) }
                     ?: AppLog.add("watch music button with unknown code ${m.payload.joinToString("") { "%02x".format(it) }}")
             }
+            Cmd.QUICK_REPLY_EVENT -> io.github.daneshselwal.cmfcompanion.phone.QuickReplyBridge.handle(app, m.payload)
             else -> {}
         }
     }
@@ -155,7 +156,7 @@ object WatchLink {
 
     /** Store the watch's installed-face list (0xA055) if it sent one on this link. */
     fun rememberFaceList(c: WatchConnection) {
-        c.seen["UNKNOWN ffff/a055"]?.let { storeFaceList(it) }
+        c.seen["FACE_LIST"]?.let { storeFaceList(it) }
     }
 
     /**
@@ -238,7 +239,7 @@ object WatchLink {
 
     suspend fun sendWeather(w: WeatherNow) = use { c ->
         c.send(Cmd.WEATHER_SET_1, Features.weather(w, System.currentTimeMillis() / 1000))
-        AppLog.add("weather sent (${w.location.ifEmpty { "here" }}, ${w.tempC}°C)")
+        AppLog.add("weather sent (${w.location.ifEmpty { "here" }}, ${w.tempC}°C, AQI ${w.aqi})")
     }
 
     suspend fun findWatch() = use { c ->
