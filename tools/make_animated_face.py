@@ -327,6 +327,31 @@ def sun_by_hour(h: int) -> Image.Image:
     return im.resize((SKY_W, SKY_H), Image.LANCZOS)
 
 
+def sky_body(p: int, moon: bool) -> Image.Image:
+    """Sun Circle logic: p = 0..60 is how far through the day (sun) or night (moon) we are.
+    The sun climbs from the left horizon to the top and sets on the right; the moon starts high
+    and comes down to the right horizon."""
+    im, d = sky_canvas()
+    t = p / 60
+    if moon:
+        t = 0.35 + 0.65 * t                         # from near the top down to the right
+    x = 2 * (34 + t * (SKY_W - 68))
+    y = 2 * (SKY_H - 24 - math.sin(math.pi * t) * (SKY_H - 58))
+    if moon:
+        r = 26
+        d.ellipse([x - r - 12, y - r - 12, x + r + 12, y + r + 12], fill=(200, 200, 230, 40))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(226, 222, 240, 255))
+        d.ellipse([x - r + 16, y - r - 8, x + r + 16, y + r - 8], fill=(0, 0, 0, 0))
+    else:
+        r = 32
+        d.ellipse([x - r - 18, y - r - 18, x + r + 18, y + r + 18], fill=(255, 210, 140, 70))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(248, 168, 56, 255))
+    return im.resize((SKY_W, SKY_H), Image.LANCZOS)
+
+
+SUN_UP, SUN_DOWN = ((0x83, 0x01, 0),), ((0x82, 0x01, 0),)   # Sun Circle: sun when 0x83 == 0, moon when 0x82 == 0
+
+
 CLOUD_SPOTS = [(20, 40, 0.55), (300, 10, 0.5), (150, 56, 0.6), (420, 64, 0.5), (560, 24, 0.6), (690, 70, 0.5),
                (80, 150, 0.45), (250, 140, 0.5), (470, 150, 0.45), (640, 140, 0.5)]
 
@@ -496,8 +521,10 @@ def build(template: bytes):
             set_box(temp, *TEMP_BOX)                        # temperature on the left, above Claude
             # day/night: full backgrounds and per-second crops, each shown by clock conditions
             night_ticks = [add(night_frame(sec % SLEEP_FRAMES).crop(box)) for sec in range(60)]
-            eve_ticks = [add(day_frame(sec % TYPING_FRAMES, dark=True).crop(box)) for sec in range(60)]
-            bg_d, bg_e, bg_n = add(day_frame(0)), add(day_frame(0, dark=True)), add(night_frame(0))
+            sunc = bool(os.environ.get("SUNC"))
+            eve_ticks = [] if sunc else [add(day_frame(sec % TYPING_FRAMES, dark=True).crop(box)) for sec in range(60)]
+            bg_d, bg_n = add(day_frame(0)), add(night_frame(0))
+            bg_e = None if sunc else add(day_frame(0, dark=True))
             meta_s = bytes(9) + bytes([0x0F, 0]) + (60).to_bytes(3, "little")
             anims = [image_widget(0, 0, bytes(14), [bg_d], cond(*t)) for t in DAY_TERMS] + \
                     [image_widget(0, 0, bytes(14), [bg_e], cond(*t)) for t in EVENING_TERMS] + \
@@ -513,6 +540,17 @@ def build(template: bytes):
                         set_box(g, *xy)
                     else:
                         g.children[0].value = struct.pack("<hh", *xy) + g.children[0].value[4:]
+            if os.environ.get("SUNC"):
+                # day/night and the sun/moon path from the watch's sunrise/sunset values, as
+                # Sun Circle does (independent of 12/24-hour time); Claude sleeps after sunset
+                meta_p = lambda v: bytes(9) + bytes([v, 0]) + (60).to_bytes(3, "little")
+                anims = [image_widget(0, 0, bytes(14), [bg_d], cond(*SUN_UP)),
+                         image_widget(0, 0, bytes(14), [bg_n], cond(*SUN_DOWN))]
+                sky = [image_widget(SKY_X, SKY_Y, meta_p(0x82), [add(sky_body(q, False)) for q in range(61)], cond(*SUN_UP)),
+                       image_widget(SKY_X, SKY_Y, meta_p(0x83), [add(sky_body(q, True)) for q in range(61)], cond(*SUN_DOWN)),
+                       sky[1],
+                       image_widget(box[0], box[1], meta_s, ticks, cond(*SUN_UP)),
+                       image_widget(box[0], box[1], meta_s, night_ticks, cond(*SUN_DOWN))]
             rest = [date, wday, time_, temp] + row_dist + row_steps   # third row (heart rate) dropped
             tick = None
         main.children = kids[:2] + anims + sky + ([tick] if tick else []) + rest + hands
