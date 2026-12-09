@@ -177,6 +177,9 @@ class WatchSync(context: Context) {
         )
         prefs.edit().putLong("lastFetch", System.currentTimeMillis() / 1000).apply()
         AppLog.add("sync: $note")
+        if (io.github.daneshselwal.cmfcompanion.ai.ClaudeLink.isLinked(app)) {
+            kotlinx.coroutines.withTimeoutOrNull(45_000) { io.github.daneshselwal.cmfcompanion.ai.ClaudeLink.upload(app, dao) }
+        }
         return records.size
     }
 

@@ -31,7 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.daneshselwal.cmfcompanion.ai.SummaryBuilder
+import io.github.daneshselwal.cmfcompanion.ai.ClaudeLink
 import io.github.daneshselwal.cmfcompanion.records.WorkoutInfo
 import io.github.daneshselwal.cmfcompanion.sync.WatchSync
 import io.github.daneshselwal.cmfcompanion.ui.ActivityScreen
@@ -45,10 +45,24 @@ import io.github.daneshselwal.cmfcompanion.ui.WatchViewModel
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleLink(intent)
+    }
+
+    /** cmfcompanion://link?server=…&token=… from the Claude connector's link page. */
+    private fun handleLink(intent: Intent?) {
+        if (intent?.data?.scheme != "cmfcompanion") return
+        val ok = ClaudeLink.handleLink(this, intent.data)
+        android.widget.Toast.makeText(this, if (ok) "Linked to Claude connector" else "That link didn't work, try again", android.widget.Toast.LENGTH_LONG).show()
+        intent.data = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WatchSync.schedule(applicationContext)
+        handleLink(intent)
         setContent {
             val vm: WatchViewModel = viewModel()
             AppTheme(vm.theme) {
@@ -101,18 +115,6 @@ fun App(vm: WatchViewModel = viewModel()) {
         }
     }
     val scope = rememberCoroutineScope()
-    fun shareSummary() {
-        scope.launch {
-            val text = SummaryBuilder(vm.dao).build(7)
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Health summary (CMF watch)")
-                putExtra(Intent.EXTRA_TEXT, text)
-            }
-            ctx.startActivity(Intent.createChooser(send, "Send summary to Claude, Drive…"))
-        }
-    }
-
     val sync = { withPermissions(vm::syncNow) }
     val connect = { withPermissions(vm::pairNewWatch) }
     LaunchedEffect(Unit) { vm.onOpen() }
@@ -165,7 +167,7 @@ fun App(vm: WatchViewModel = viewModel()) {
                 3 -> HealthScreen(vm, sync)
                 else -> WatchTab(
                     vm, connect, sync, { withPermissions(vm::checkWatch) },
-                    { shareSummary() }, { pickKeyFile.launch(arrayOf("*/*")) }, { showSetup = true },
+                    { pickKeyFile.launch(arrayOf("*/*")) }, { showSetup = true },
                 )
             }
         }

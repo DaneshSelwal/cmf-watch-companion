@@ -64,7 +64,7 @@ private enum class Page(val title: String, val sub: String) {
     WEATHER("Weather", "Forecast on the watch"),
     CONTACTS("Contacts", "Favourite contacts on the watch"),
     MUSIC("Music & find phone", "Control music, ring your phone"),
-    CLAUDE("Claude", "Send your health summary"),
+    CLAUDE("Claude", "Let Claude read your health data"),
     APPEARANCE("Appearance", "Light, dark or follow the phone"),
     ADVANCED("Advanced", "Key, log, forget watch"),
 }
@@ -75,7 +75,6 @@ fun WatchTab(
     onConnect: () -> Unit,
     onSync: () -> Unit,
     onCheck: () -> Unit,
-    onShareSummary: () -> Unit,
     onPickKeyFile: () -> Unit,
     onOpenSetup: () -> Unit,
 ) {
@@ -106,10 +105,7 @@ fun WatchTab(
                 Page.WEATHER -> WeatherPage(vm)
                 Page.CONTACTS -> ContactsPage(vm)
                 Page.MUSIC -> MusicPage(vm)
-                Page.CLAUDE -> Panel {
-                    Text("Send a 7-day summary (steps, heart rate, sleep, SpO₂, stress) to the Claude app, or save it to Drive.", color = Palette.Dim, fontSize = 13.sp)
-                    OutlinedButton(onClick = onShareSummary) { Text("Send 7-day summary to Claude") }
-                }
+                Page.CLAUDE -> ClaudePage(vm)
                 Page.ADVANCED -> AdvancedPage(vm, onCheck, onPickKeyFile)
                 Page.APPEARANCE -> Panel {
                     listOf("light" to "Light", "dark" to "Dark", "system" to "Follow the phone").forEach { (k, label) ->
