@@ -5,6 +5,17 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// One permanent signing key, so new builds install over old ones and keep the app's data.
+// CI: SIGNING_KEYSTORE (path) + SIGNING_PASSWORD from repo secrets. Local: ../secrets/ (git-ignored).
+val signingStore: File = System.getenv("SIGNING_KEYSTORE")?.let { file(it) }
+    ?: rootProject.file("../secrets/cmf-companion-release.jks")
+val signingPassword: String? = System.getenv("SIGNING_PASSWORD")
+    ?: rootProject.file("../secrets/keystore_password.txt").takeIf { it.exists() }?.readText()?.trim()
+val hasStableKey = signingStore.exists() && !signingPassword.isNullOrEmpty()
+if (System.getenv("CI") != null && !hasStableKey) {
+    throw GradleException("CI build without the permanent signing key: set SIGNING_KEYSTORE_B64 and SIGNING_PASSWORD secrets")
+}
+
 android {
     namespace = "io.github.daneshselwal.cmfcompanion"
     compileSdk = 35
@@ -13,8 +24,22 @@ android {
         applicationId = "io.github.daneshselwal.cmfcompanion"
         minSdk = 33
         targetSdk = 35
-        versionCode = 1
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "0.1.0"
+    }
+
+    signingConfigs {
+        if (hasStableKey) create("stable") {
+            storeFile = signingStore
+            storePassword = signingPassword
+            keyAlias = "cmfcompanion"
+            keyPassword = signingPassword
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            if (hasStableKey) signingConfig = signingConfigs.getByName("stable")
+        }
     }
 
     compileOptions {
