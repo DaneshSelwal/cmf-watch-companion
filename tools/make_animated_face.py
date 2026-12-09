@@ -253,21 +253,40 @@ def hand_widget(res: int, value_id: int, img: Image.Image, tail: int, centre=Non
     return W.Node(0x70, b"".join(tlv(c.tag, c.value) for c in kids), children=kids)
 
 
-ORBIT_C, ORBIT_R = (166, 252), 38                  # code symbols circle the laptop on the gliding second value
+ORBIT_C, ORBIT_R = (170, 300), 15                  # code symbols circle the laptop on the gliding second value
 
 
 def orbit_image() -> Image.Image:
     """Square picture rotated around its centre by the seconds value: three symbols on a ring."""
-    side = 2 * ORBIT_R + 40
+    side = 2 * ORBIT_R + 26
     im = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    f = M.font("avenir", 16)
+    f = M.font("avenir", 11)
     c = side // 2
     for k, (sym, col) in enumerate((("</>", ORANGE[:3]), ("{ }", (120, 170, 130)), ("( )", (130, 150, 220)))):
         a = k * 2 * math.pi / 3
         x, y = c + ORBIT_R * math.sin(a), c - ORBIT_R * math.cos(a)
         d.text((x, y), sym, font=f, fill=col + (255,), anchor="mm")
     return im
+
+
+WEATHER_XY, WEATHER_SIZE = (112, 22), 76             # big weather picture in the sky, value 0x30 = CMF code
+
+
+def sky_weather(code: int) -> Image.Image:
+    """The template's white weather icon, coloured so it reads on the light day sky."""
+    icon = M.weather_icon(code).resize((WEATHER_SIZE, WEATHER_SIZE), Image.LANCZOS)
+    if code in (1, 19):
+        col = (246, 168, 52)                       # sun
+    elif code in (2, 26):
+        col = (236, 150, 70)                       # sun with cloud
+    elif code in (4, 14, 9, 20):
+        col = (104, 136, 200)                      # rain, showers, storm
+    else:
+        col = (150, 156, 178)                      # cloud, fog, wind, snow, night
+    out = Image.new("RGBA", icon.size, col + (0,))
+    out.putalpha(icon.getchannel("A"))
+    return out
 
 
 def jpeg(img: Image.Image) -> bytes:
@@ -369,10 +388,14 @@ def build(template: bytes):
         anims = [anim_widget(0, 1, S, S - 2, typing, TYPING_MS)]
         if os.environ.get("NO_HANDS"):
             hands = []
+        sky = []
+        if os.environ.get("WEATHER"):
+            pics = [add(sky_weather(c)) for c in range(27)]
+            sky = [image_widget(*WEATHER_XY, bytes(9) + bytes([0x30, 0]) + bytes(3), pics)]
         if os.environ.get("ORBIT"):
             img = orbit_image()
             hands.append(hand_widget(add(img), 0x12, img, img.height // 2, ORBIT_C))
-        main.children = kids[:2] + anims + [tick] + kids[3:] + hands
+        main.children = kids[:2] + anims + sky + [tick] + kids[3:] + hands
     else:
         main.children = kids[:3] + anims + [tick] + kids[3:] + hands
     relink(main)
