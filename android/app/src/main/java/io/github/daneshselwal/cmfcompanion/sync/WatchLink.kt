@@ -1,0 +1,188 @@
+package io.github.daneshselwal.cmfcompanion.sync
+
+import android.content.Context
+import io.github.daneshselwal.cmfcompanion.ble.WatchConnection
+import io.github.daneshselwal.cmfcompanion.phone.MediaBridge
+import io.github.daneshselwal.cmfcompanion.phone.PhoneFinder
+import io.github.daneshselwal.cmfcompanion.protocol.Auth
+import io.github.daneshselwal.cmfcompanion.protocol.Cmd
+import io.github.daneshselwal.cmfcompanion.protocol.Features
+import io.github.daneshselwal.cmfcompanion.protocol.Message
+import io.github.daneshselwal.cmfcompanion.protocol.WeatherNow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The one connection to the watch, shared by the screen, the background service, notification
+ * forwarding and music control. Operations run one at a time; the link is (re)established on demand.
+ */
+object WatchLink {
+    private lateinit var app: Context
+    private val lock = Mutex()
+    private var conn: WatchConnection? = null
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _connected = MutableStateFlow(false)
+    val connected: StateFlow<Boolean> = _connected
+
+    fun init(context: Context) {
+        if (!::app.isInitialized) app = context.applicationContext
+    }
+
+    /** Run [block] on a live, authenticated connection, connecting first if needed. */
+    suspend fun <T> use(block: suspend (WatchConnection) -> T): T = lock.withLock {
+        val c = ensure()
+        try {
+            c.drain()
+            block(c)
+        } catch (e: Exception) {
+            if (!c.isConnected) drop()
+            throw e
+        }
+    }
+
+    /** Like [use], but only if already connected; returns false instead of connecting. */
+    suspend fun useIfConnected(block: suspend (WatchConnection) -> Unit): Boolean {
+        if (!_connected.value) return false
+        use(block)
+        return true
+    }
+
+    /** Fire-and-forget send (notifications, music, settings); logs failures. */
+    fun post(label: String, connectIfNeeded: Boolean, block: suspend (WatchConnection) -> Unit) {
+        scope.launch {
+            try {
+                if (connectIfNeeded) use(block) else useIfConnected(block)
+            } catch (e: Exception) {
+                AppLog.add("$label failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Pairing needs the radio to itself: drop the live link and run [block] under the lock. */
+    suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock {
+        drop()
+        block()
+    }
+
+    /** Adopt an already authenticated connection (used right after pairing). */
+    suspend fun adopt(c: WatchConnection) {
+        wire(c)
+        setup(c)
+        conn = c
+        _connected.value = true
+    }
+
+    fun drop() {
+        conn?.close()
+        conn = null
+        _connected.value = false
+    }
+
+    private suspend fun ensure(): WatchConnection {
+        conn?.let { if (it.isConnected) return it else it.close() }
+        conn = null
+        _connected.value = false
+        val sync = WatchSync(app)
+        val k1 = sync.key() ?: error("No watch connected yet: tap Connect watch")
+        val c = WatchConnection(app, AppLog::add)
+        try {
+            val device = c.find(savedAddress = sync.savedAddress()) ?: error("Watch not found. Is it nearby with Bluetooth on?")
+            c.connect(device)
+            try {
+                c.authenticate(k1)
+            } catch (e: Auth.AuthException) {
+                throw Auth.AuthException("The watch rejected our key. If it was reset or bound to another app, forget it and tap Connect watch.")
+            }
+            sync.rememberDevice(device.address, device.name)
+            wire(c)
+            setup(c)
+        } catch (e: Exception) {
+            c.close()
+            throw e
+        }
+        conn = c
+        _connected.value = true
+        return c
+    }
+
+    private fun wire(c: WatchConnection) {
+        c.onDisconnected = {
+            _connected.value = false
+            AppLog.add("watch link lost")
+        }
+        c.onEvent = { m -> handleEvent(m) }
+        c.onBattery = { b -> WatchSync(app).saveBattery(b.level, b.charging) }
+    }
+
+    private fun handleEvent(m: Message) {
+        val settings = WatchSettings(app)
+        when (m.cmd) {
+            Cmd.FIND_PHONE -> if (settings.findPhone) {
+                if (m.payload.firstOrNull() == 1.toByte()) PhoneFinder.start(app) else PhoneFinder.stop(app)
+            }
+            Cmd.MUSIC_BUTTON -> if (settings.musicControl) Features.musicButton(m.payload)?.let { MediaBridge.handle(app, it) }
+            else -> {}
+        }
+    }
+
+    /** Everything we send after authenticating: time, monitoring, changed settings, alarms, contacts. */
+    private suspend fun setup(c: WatchConnection) {
+        val sync = WatchSync(app)
+        c.setTime()
+        sync.applyMonitoringIfNeeded(c)
+        pushSettings(c, force = false)
+        val fw = c.firmwareVersion()
+        val b = c.battery()
+        sync.saveSeen(fw, b?.level, b?.charging)
+        AppLog.add("battery ${b?.level ?: "unknown"}%, firmware $fw")
+        MediaBridge.push(app)
+    }
+
+    /** Send watch settings that changed (or all of them with [force]). */
+    suspend fun pushSettings(c: WatchConnection, force: Boolean) {
+        val s = WatchSettings(app)
+        if (force || s.dirty) {
+            c.send(Cmd.GOALS_SET, Features.goals(s.stepGoal))
+            c.send(Cmd.UNIT_LENGTH, Features.unitLength(s.metric))
+            c.send(Cmd.UNIT_TEMPERATURE, Features.unitTemperature(s.celsius))
+            c.send(Cmd.TIME_FORMAT, Features.timeFormat(s.time24h))
+            c.send(Cmd.WAKE_ON_WRIST_RAISE, Features.wakeOnLift(s.liftToWake))
+            c.send(Cmd.STANDING_REMINDER_SET, Features.reminder(s.standOn, s.standMinutes, s.quietStart, s.quietEnd))
+            c.send(Cmd.WATER_REMINDER_SET, Features.reminder(s.waterOn, s.waterMinutes, s.quietStart, s.quietEnd))
+            c.send(Cmd.HEART_MONITORING_ALERTS, Features.heartAlerts(s.hrLow, s.hrHigh, s.spo2Low))
+            c.send(Cmd.CALL_REMINDER_REQUEST, Features.callReminders(s.callAlerts))
+            s.dirty = false
+            AppLog.add("watch settings sent")
+        }
+        if (force || s.alarmsDirty) {
+            c.send(Cmd.ALARMS_SET, Features.alarms(s.alarms))
+            s.alarmsDirty = false
+            AppLog.add("alarms sent (${s.alarms.size})")
+        }
+        if (force || s.contactsDirty) {
+            c.send(Cmd.CONTACTS_SET, Features.contacts(s.contacts))
+            s.contactsDirty = false
+            AppLog.add("contacts sent (${s.contacts.size})")
+        }
+    }
+
+    /** Apply changed settings now if connected (otherwise on the next connection). */
+    fun settingsChanged() = post("settings", connectIfNeeded = false) { pushSettings(it, force = false) }
+
+    suspend fun sendWeather(w: WeatherNow) = use { c ->
+        c.send(Cmd.WEATHER_SET_1, Features.weather(w, System.currentTimeMillis() / 1000))
+        AppLog.add("weather sent (${w.location.ifEmpty { "here" }}, ${w.tempC}°C)")
+    }
+
+    suspend fun findWatch() = use { c ->
+        c.send(Cmd.FIND_WATCH)
+        AppLog.add("asked the watch to ring")
+    }
+}

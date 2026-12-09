@@ -72,6 +72,19 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     private var latestBattery: BatteryInfo? = null
     private val shellBuffer = Channel<ByteArray>(Channel.UNLIMITED)
 
+    /** True between a successful connect and the link dropping. */
+    @Volatile var isConnected = false
+        private set
+
+    /** Called once when the link drops (not on [close]). */
+    var onDisconnected: (() -> Unit)? = null
+
+    /** Messages the watch sends on its own (find phone, music buttons) go here, not into the queue. */
+    var onEvent: ((Message) -> Unit)? = null
+
+    /** Battery pushes from the watch. */
+    var onBattery: ((BatteryInfo) -> Unit)? = null
+
     /** Bluetooth address of the connected watch (to reconnect to the same one later). */
     val address: String? get() = gatt?.device?.address
 
@@ -85,9 +98,14 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
+                isConnected = true
                 connected?.complete(Unit)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                val wasConnected = isConnected
+                isConnected = false
                 log("disconnected (status $status)")
+                incoming.close(IllegalStateException("watch disconnected"))
+                if (wasConnected) onDisconnected?.invoke()
                 connected?.completeExceptionally(IllegalStateException("disconnected, status $status"))
                 pending?.completeExceptionally(IllegalStateException("disconnected"))
             }
@@ -113,13 +131,16 @@ class WatchConnection(private val context: Context, private val log: (String) ->
             }
             decoder.feed(value).forEach { m ->
                 // The watch pushes BATTERY (level, charging) on its own; keep the latest, don't queue it.
-                if (m.cmd == Cmd.BATTERY) {
-                    BatteryInfo.parse(m.payload)?.let { b ->
+                when (m.cmd) {
+                    Cmd.BATTERY -> BatteryInfo.parse(m.payload)?.let { b ->
                         log("watch battery ${b.level}%${if (b.charging) ", charging" else ""}")
                         watchBattery.complete(b)
                         latestBattery = b
+                        onBattery?.invoke(b)
                     }
-                } else incoming.trySend(m)
+                    Cmd.FIND_PHONE, Cmd.MUSIC_BUTTON, Cmd.MUSIC_INFO_ACK -> onEvent?.invoke(m)
+                    else -> incoming.trySend(m)
+                }
             }
         }
 
@@ -203,6 +224,60 @@ class WatchConnection(private val context: Context, private val log: (String) ->
         for (frame in Frame.encode(cmd, payload, key, mtu)) {
             // The watch only reacts to write-without-response (Android's default for these characteristics).
             op { gatt!!.writeCharacteristic(c, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS }
+        }
+    }
+
+    /** Send on the data characteristic (watch-face transfer). */
+    suspend fun sendData(cmd: Cmd, payload: ByteArray = ByteArray(0)) {
+        val c = characteristic(Uuids.DATA_SERVICE, Uuids.DATA_WRITE)
+        for (frame in Frame.encode(cmd, payload, key, mtu)) {
+            op { gatt!!.writeCharacteristic(c, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS }
+        }
+    }
+
+    /** Drop queued messages nobody asked for (between operations on a long-lived link). */
+    fun drain() {
+        while (incoming.tryReceive().isSuccess) { /* discard */ }
+    }
+
+    /**
+     * Upload a watch face (Gadgetbridge's CmfDataUploader flow, data channel only):
+     * INIT_1(a5) → reply 01 → INIT_2(a5, size, id) → reply 01 → the watch asks for chunks
+     * (offset u32, length u32, progress u8) until FINISH_ACK_1 → we answer FINISH_ACK_2(a5).
+     */
+    suspend fun uploadWatchface(file: ByteArray, progress: (Int) -> Unit) {
+        drain()
+        sendData(Cmd.DATA_TRANSFER_WATCHFACE_INIT_1_REQUEST, byteArrayOf(Auth.A5))
+        val r1 = waitFor(Cmd.DATA_TRANSFER_WATCHFACE_INIT_1_REPLY)
+        if (r1.payload.firstOrNull() != 0x01.toByte()) error("watch refused the watch face (init 1)")
+        val id = java.security.SecureRandom().nextInt()
+        val init2 = java.nio.ByteBuffer.allocate(9).put(Auth.A5).putInt(file.size).putInt(id).array()
+        sendData(Cmd.DATA_TRANSFER_WATCHFACE_INIT_2_REQUEST, init2)
+        val r2 = waitFor(Cmd.DATA_TRANSFER_WATCHFACE_INIT_2_REPLY)
+        if (r2.payload.firstOrNull() != 0x01.toByte()) error("watch refused the watch face (init 2)")
+        log("watch face transfer started (${file.size} bytes)")
+        while (true) {
+            val m = withTimeout(30_000) { incoming.receive() }
+            when (m.cmd) {
+                Cmd.DATA_CHUNK_REQUEST_WATCHFACE -> {
+                    val b = java.nio.ByteBuffer.wrap(m.payload)
+                    val offset = b.int
+                    val length = b.int
+                    val pct = if (b.hasRemaining()) b.get().toInt() and 0xFF else 0
+                    if (offset < 0 || length <= 0 || offset + length > file.size) error("watch asked for bytes outside the file")
+                    sendData(Cmd.DATA_CHUNK_WRITE_WATCHFACE, file.copyOfRange(offset, offset + length))
+                    progress(pct)
+                }
+                Cmd.DATA_TRANSFER_WATCHFACE_FINISH_ACK_1 -> {
+                    sendData(Cmd.DATA_TRANSFER_WATCHFACE_FINISH_ACK_2, byteArrayOf(Auth.A5))
+                    if (m.payload.firstOrNull() != 0x01.toByte()) error("watch reported the watch face failed")
+                    progress(100)
+                    log("watch face installed")
+                    return
+                }
+                Cmd.AUTH_FAILED -> throw Auth.AuthException("watch replied AUTH_FAILED during upload")
+                else -> log("(ignored ${m.name} during upload)")
+            }
         }
     }
 
@@ -356,6 +431,8 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     }
 
     fun close() {
+        isConnected = false
+        onDisconnected = null
         gatt?.disconnect()
         gatt?.close()
         gatt = null

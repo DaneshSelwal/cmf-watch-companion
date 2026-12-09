@@ -13,8 +13,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val n = s.connect(download = true) {}
             AppLog.add("background sync: $n records")
             Result.success()
-        } catch (e: WatchSync.BusyException) {
-            Result.success()
         } catch (e: Exception) {
             AppLog.add("background sync failed: ${e.message}")
             Result.success() // try again next hour rather than hammering the watch

@@ -15,14 +15,13 @@ import io.github.daneshselwal.cmfcompanion.protocol.Auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.sync.Mutex
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** App-wide log shown on the Watch tab (also written to by background sync). */
+/** App-wide log shown on the Watch tab (also written to by background work). */
 object AppLog {
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
     private val _lines = MutableStateFlow<List<String>>(emptyList())
@@ -36,17 +35,16 @@ object AppLog {
 
 data class WatchInfo(val name: String?, val battery: Int?, val charging: Boolean, val firmware: String?, val seenAt: Long?)
 
-/**
- * Everything that talks to the watch: pairing, checking and syncing. Used by the screen and by
- * [SyncWorker]; a single lock makes sure only one connection runs at a time.
- */
+/** Key, saved watch, health monitoring switches, pairing and data download. */
 class WatchSync(context: Context) {
     private val app = context.applicationContext
     private val keyFile = File(app.filesDir, "watch_key.txt")
     private val prefs = app.getSharedPreferences("watch", Context.MODE_PRIVATE)
     val dao = HealthDb.get(app).dao()
 
-    class BusyException : Exception("Another sync is already running")
+    init {
+        WatchLink.init(app)
+    }
 
     fun key(): ByteArray? = runCatching { Auth.parseKey(keyFile.readText()) }.getOrNull()
     fun fingerprint(): String? = key()?.let { Auth.fingerprint(it) }
@@ -55,7 +53,24 @@ class WatchSync(context: Context) {
         keyFile.writeText(k.joinToString("") { "%02x".format(it) } + "\n")
     }
 
+    fun savedAddress(): String? = prefs.getString("address", null)
+
+    fun rememberDevice(address: String, name: String?) {
+        if (prefs.getString("address", null) != address) prefs.edit().putString("address", address).putString("name", name).apply()
+    }
+
+    fun saveBattery(level: Int, charging: Boolean) {
+        prefs.edit().putInt("battery", level).putBoolean("charging", charging).apply()
+    }
+
+    fun saveSeen(firmware: String, level: Int?, charging: Boolean?) {
+        val e = prefs.edit().putString("firmware", firmware).putLong("seenAt", System.currentTimeMillis() / 1000)
+        if (level != null) e.putInt("battery", level).putBoolean("charging", charging == true)
+        e.apply()
+    }
+
     fun forget() {
+        WatchLink.drop()
         keyFile.delete()
         prefs.edit().remove("address").remove("name").remove("battery").remove("charging").remove("firmware")
             .remove("seenAt").putBoolean("monitoringApplied", false).apply()
@@ -82,24 +97,19 @@ class WatchSync(context: Context) {
     var autoSync: Boolean
         get() = prefs.getBoolean("autoSync", true)
         set(v) { prefs.edit().putBoolean("autoSync", v).apply(); schedule(app) }
-    var stepGoal: Int
-        get() = prefs.getInt("stepGoal", 8000)
-        set(v) { prefs.edit().putInt("stepGoal", v.coerceIn(1000, 50000)).apply() }
+
+    suspend fun applyMonitoringIfNeeded(c: WatchConnection) {
+        if (!prefs.getBoolean("monitoringApplied", false)) {
+            c.setMonitoring(monitorHeartRate, monitorSpo2, monitorStress)
+            prefs.edit().putBoolean("monitoringApplied", true).apply()
+        }
+    }
 
     fun hasBlePermission(): Boolean = listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
         .all { ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED }
 
-    private suspend fun <T> locked(block: suspend () -> T): T {
-        if (!lock.tryLock()) throw BusyException()
-        try {
-            return block()
-        } finally {
-            lock.unlock()
-        }
-    }
-
-    /** Bind an unbound watch (fresh or reset): new key, saved at once; then time, settings, sync. */
-    suspend fun pair(status: (String) -> Unit): Int = locked {
+    /** Bind an unbound watch (fresh or reset): new key, saved at once; then the normal setup and a sync. */
+    suspend fun pair(status: (String) -> Unit): Int = WatchLink.exclusive {
         var conn = WatchConnection(app, AppLog::add)
         try {
             status("Looking for a CMF watch…")
@@ -111,6 +121,7 @@ class WatchSync(context: Context) {
             saveKey(k1)
             prefs.edit().putString("address", device.address).putString("name", device.name)
                 .putBoolean("monitoringApplied", false).apply()
+            WatchSettings(app).apply { dirty = true; alarmsDirty = alarms.isNotEmpty(); contactsDirty = contacts.isNotEmpty() }
             status("Paired. Authenticating…")
             val authed = runCatching { conn.authenticate(k1) }
             if (authed.isFailure) {
@@ -121,54 +132,23 @@ class WatchSync(context: Context) {
                 conn.connect(device)
                 conn.authenticate(k1)
             }
-            afterAuth(conn)
+            WatchLink.adopt(conn)
             fetch(conn, status)
-        } finally {
+        } catch (e: Exception) {
             conn.close()
+            throw e
         }
     }
 
-    /** Connect with the saved key; set time and settings; optionally download data. Returns new records. */
-    suspend fun connect(download: Boolean, status: (String) -> Unit): Int = locked {
-        val k1 = key() ?: error("No watch connected yet: tap Connect watch")
-        val conn = WatchConnection(app, AppLog::add)
-        try {
-            status("Looking for the watch…")
-            val device = conn.find(savedAddress = prefs.getString("address", null))
-                ?: error("Watch not found. Is it nearby with Bluetooth on?")
-            status("Connecting…")
-            conn.connect(device)
-            status("Authenticating…")
-            try {
-                conn.authenticate(k1)
-            } catch (e: Auth.AuthException) {
-                throw Auth.AuthException("The watch rejected our key. If it was reset or bound to another app, forget it and tap Connect watch.")
-            }
-            if (prefs.getString("address", null) == null) {
-                prefs.edit().putString("address", device.address).putString("name", device.name).apply()
-            }
-            afterAuth(conn)
-            if (download) fetch(conn, status) else 0
-        } finally {
-            conn.close()
-        }
+    /** Connect (or reuse the live link), optionally download new records. Returns how many. */
+    suspend fun connect(download: Boolean, status: (String) -> Unit): Int {
+        status(if (WatchLink.connected.value) "Talking to the watch…" else "Connecting…")
+        val n = WatchLink.use { c -> if (download) fetch(c, status) else 0 }
+        if (!WatchSettings(app).keepConnected) WatchLink.drop()
+        return n
     }
 
-    private suspend fun afterAuth(conn: WatchConnection) {
-        conn.setTime()
-        if (!prefs.getBoolean("monitoringApplied", false)) {
-            conn.setMonitoring(monitorHeartRate, monitorSpo2, monitorStress)
-            prefs.edit().putBoolean("monitoringApplied", true).apply()
-        }
-        val fw = conn.firmwareVersion()
-        val b = conn.battery()
-        val e = prefs.edit().putString("firmware", fw).putLong("seenAt", System.currentTimeMillis() / 1000)
-        if (b != null) e.putInt("battery", b.level).putBoolean("charging", b.charging)
-        e.apply()
-        AppLog.add("battery ${b?.level ?: "unknown"}%, firmware $fw")
-    }
-
-    private suspend fun fetch(conn: WatchConnection, status: (String) -> Unit): Int {
+    suspend fun fetch(conn: WatchConnection, status: (String) -> Unit = {}): Int {
         val started = System.currentTimeMillis() / 1000
         status("Downloading data…")
         val (records, since) = conn.fetchRecords { n -> status("Downloading data… $n records") }
@@ -181,12 +161,14 @@ class WatchSync(context: Context) {
                 watchSinceTs = since, records = records.size, ok = true, note = note,
             ),
         )
+        prefs.edit().putLong("lastFetch", System.currentTimeMillis() / 1000).apply()
         AppLog.add("sync: $note")
         return records.size
     }
 
+    fun lastFetch(): Long = prefs.getLong("lastFetch", 0)
+
     companion object {
-        private val lock = Mutex()
         private const val WORK_NAME = "hourly-watch-sync"
 
         /** Schedule (or cancel) the hourly background sync to match the auto-sync setting. */

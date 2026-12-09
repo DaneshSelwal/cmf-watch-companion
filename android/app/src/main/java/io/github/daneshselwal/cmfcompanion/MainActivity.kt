@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private val BLE_PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+private val ALL_PERMISSIONS = BLE_PERMISSIONS + Manifest.permission.POST_NOTIFICATIONS
 private val TABS = listOf("Today" to "◉", "Activity" to "▲", "Sleep" to "☾", "Health" to "♥", "Watch" to "⌚")
 
 @Composable
@@ -64,14 +65,14 @@ fun App(vm: WatchViewModel = viewModel()) {
 
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.all { it }) pendingAction?.invoke()
+        if (BLE_PERMISSIONS.all { granted[it] != false }) pendingAction?.invoke()
         pendingAction = null
     }
     fun withPermissions(action: () -> Unit) {
         val missing = BLE_PERMISSIONS.any { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
         if (missing) {
             pendingAction = action
-            permissionLauncher.launch(BLE_PERMISSIONS)
+            permissionLauncher.launch(ALL_PERMISSIONS)
         } else action()
     }
     val pickKeyFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -95,7 +96,7 @@ fun App(vm: WatchViewModel = viewModel()) {
 
     val sync = { withPermissions(vm::syncNow) }
     val connect = { withPermissions(vm::pairNewWatch) }
-    LaunchedEffect(Unit) { vm.syncOnOpenIfStale() }
+    LaunchedEffect(Unit) { vm.onOpen() }
     BackHandler(enabled = workout != null || tab != 0) { if (workout != null) workout = null else tab = 0 }
 
     Scaffold(

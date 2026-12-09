@@ -1,12 +1,29 @@
 package io.github.daneshselwal.cmfcompanion.ui
 
+import android.Manifest
+import android.app.TimePickerDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.ContactsContract
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -14,6 +31,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,10 +39,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher
+import io.github.daneshselwal.cmfcompanion.protocol.WatchAlarm
+import io.github.daneshselwal.cmfcompanion.protocol.WatchContact
+
+private enum class Page(val title: String, val sub: String) {
+    HOME("Watch", ""),
+    NOTIFICATIONS("Notifications", "Messages, calls and app alerts on the watch"),
+    HEALTH("Health monitoring", "All-day heart rate, SpO₂, stress, alerts"),
+    ALARMS("Alarms", "Wake-up and repeating alarms"),
+    FACES("Watch faces", "Install a watch-face file"),
+    REMINDERS("Reminders", "Stand up and drink water"),
+    DISPLAY("Display & units", "Raise to wake, time format, units, goal"),
+    WEATHER("Weather", "Forecast on the watch"),
+    CONTACTS("Contacts", "Favourite contacts on the watch"),
+    MUSIC("Music & find phone", "Control music, ring your phone"),
+    CLAUDE("Claude", "Send your health summary"),
+    ADVANCED("Advanced", "Key, log, forget watch"),
+}
 
 @Composable
 fun WatchTab(
@@ -35,101 +74,393 @@ fun WatchTab(
     onShareSummary: () -> Unit,
     onPickKeyFile: () -> Unit,
 ) {
+    var page by remember { mutableStateOf(Page.HOME) }
+    BackHandler(enabled = page != Page.HOME) { page = Page.HOME }
+    val settingsVersion = vm.settingsVersion // read so the screen redraws when settings change
+
+    ScreenColumn {
+        if (page == Page.HOME) {
+            Header("Watch", vm.info.name ?: "Not connected", vm, onSync)
+            if (!vm.paired) ConnectCard(vm, onConnect) else DeviceCard(vm, onSync)
+            Page.entries.drop(1).forEach { p ->
+                if (vm.paired || p == Page.CLAUDE || p == Page.ADVANCED) MenuRow(p.title, p.sub) { page = p }
+            }
+        } else {
+            TextButton(onClick = { page = Page.HOME }) { Text("‹ Watch") }
+            Text(page.title, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            if (vm.status.isNotEmpty()) Text(vm.status, color = Palette.Dim, fontSize = 12.sp)
+            if (settingsVersion >= 0) when (page) {
+                Page.NOTIFICATIONS -> NotificationsPage(vm)
+                Page.HEALTH -> HealthPage(vm)
+                Page.ALARMS -> AlarmsPage(vm)
+                Page.FACES -> FacesPage(vm)
+                Page.REMINDERS -> RemindersPage(vm)
+                Page.DISPLAY -> DisplayPage(vm)
+                Page.WEATHER -> WeatherPage(vm)
+                Page.CONTACTS -> ContactsPage(vm)
+                Page.MUSIC -> MusicPage(vm)
+                Page.CLAUDE -> Panel {
+                    Text("Send a 7-day summary (steps, heart rate, sleep, SpO₂, stress) to the Claude app, or save it to Drive.", color = Palette.Dim, fontSize = 13.sp)
+                    OutlinedButton(onClick = onShareSummary) { Text("Send 7-day summary to Claude") }
+                }
+                Page.ADVANCED -> AdvancedPage(vm, onCheck, onPickKeyFile)
+                Page.HOME -> {}
+            }
+        }
+        Disclaimer()
+    }
+}
+
+@Composable
+private fun DeviceCard(vm: WatchViewModel, onSync: () -> Unit) {
+    val connected by vm.connected.collectAsState()
+    LaunchedEffect(connected) { vm.refreshInfo() }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val b = vm.info.battery
+            Ring((b ?: 0) / 100f, if ((b ?: 100) <= 20) Palette.Heart else Palette.Steps, 84.dp, 9.dp) {
+                Text(b?.let { "$it%" } ?: "—", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(vm.info.name ?: "CMF watch", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (connected) Palette.Steps else Palette.Dim))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (connected) "Connected" else "Not connected", color = Palette.Dim, fontSize = 13.sp)
+                    if (vm.info.charging) Text(" · charging", color = Palette.Dim, fontSize = 13.sp)
+                }
+                Text("Firmware ${vm.info.firmware ?: "—"}", color = Palette.Dim, fontSize = 13.sp)
+                vm.info.seenAt?.let { Text("Last seen ${vm.day(it)} ${vm.time(it)}", color = Palette.Dim, fontSize = 13.sp) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !vm.busy, onClick = onSync) { Text("Sync now") }
+            OutlinedButton(enabled = !vm.busy, onClick = { vm.findWatch() }) { Text("Find watch") }
+        }
+        Toggle("Stay connected", "Needed for notifications, music and find phone (like Nothing X)", vm.settings.keepConnected) { vm.setKeepConnected(it) }
+    }
+}
+
+@Composable
+private fun MenuRow(title: String, sub: String, onClick: () -> Unit) {
+    Panel(Modifier.clickable(onClick = onClick)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Medium)
+                Text(sub, color = Palette.Dim, fontSize = 12.sp)
+            }
+            Text("›", color = Palette.Dim, fontSize = 22.sp)
+        }
+    }
+}
+
+@Composable
+private fun NotificationsPage(vm: WatchViewModel) {
+    val ctx = LocalContext.current
+    var granted by remember { mutableStateOf(vm.notificationAccessGranted()) }
+    LaunchedEffect(Unit) { granted = vm.notificationAccessGranted() }
+    Panel {
+        Toggle("Send notifications to the watch", "WhatsApp, SMS, calls, email and other apps", vm.settings.forwardNotifications) { v -> vm.change(false) { forwardNotifications = v } }
+        Toggle("Only when the phone screen is off", "Skip alerts while you're using the phone", vm.settings.forwardOnlyWhenScreenOff) { v -> vm.change(false) { forwardOnlyWhenScreenOff = v } }
+        Toggle("Call alerts on the watch", "The watch's own incoming-call alert", vm.settings.callAlerts) { v -> vm.change { callAlerts = v } }
+    }
+    Panel {
+        SectionTitle("Notification access")
+        Text(
+            if (granted) "Granted. Notifications are forwarded while the watch is connected."
+            else "Android needs you to allow notification access for CMF Companion. Find it in the list and switch it on.",
+            color = Palette.Dim, fontSize = 13.sp,
+        )
+        OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
+            Text(if (granted) "Open notification access" else "Allow notification access")
+        }
+        TextButton(onClick = { granted = vm.notificationAccessGranted() }) { Text("Check again") }
+    }
+    MutedAppsPanel(vm)
+}
+
+@Composable
+private fun MutedAppsPanel(vm: WatchViewModel) {
+    val ctx = LocalContext.current
+    var show by remember { mutableStateOf(false) }
+    Panel {
+        SectionTitle("Apps")
+        Text("${vm.settings.mutedApps.size} apps muted. All other apps are sent to the watch.", color = Palette.Dim, fontSize = 13.sp)
+        TextButton(onClick = { show = !show }) { Text(if (show) "Hide app list" else "Choose apps") }
+        if (show) {
+            val apps = remember {
+                val pm = ctx.packageManager
+                pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                    .distinctBy { it.first }.filter { it.first != ctx.packageName }.sortedBy { it.second.lowercase() }
+            }
+            apps.forEach { (pkg, label) ->
+                val on = pkg !in vm.settings.mutedApps
+                Toggle(label, pkg, on) { v ->
+                    vm.change(false) { mutedApps = if (v) mutedApps - pkg else mutedApps + pkg }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthPage(vm: WatchViewModel) {
+    Panel {
+        SectionTitle("All-day monitoring")
+        Toggle("Heart rate", "Continuous heart rate through the day", vm.monitorHr) { vm.setMonitoring(hr = it) }
+        Toggle("Blood oxygen (SpO₂)", "Periodic SpO₂, mostly while still / asleep", vm.monitorSpo2) { vm.setMonitoring(spo2 = it) }
+        Toggle("Stress", "Stress estimate from heart-rate variability", vm.monitorStress) { vm.setMonitoring(stress = it) }
+        Text("Sleep is always tracked when you wear the watch to bed. More monitoring uses more battery.", color = Palette.Dim, fontSize = 11.sp)
+    }
+    Panel {
+        SectionTitle("Alerts on the watch")
+        Stepper("High heart rate alert", vm.settings.hrHigh, "bpm", 0, 200, 5, offText = "Off") { v -> vm.change { hrHigh = if (v < 100) 0 else v } }
+        Stepper("Low heart rate alert", vm.settings.hrLow, "bpm", 0, 60, 5, offText = "Off") { v -> vm.change { hrLow = if (v < 30) 0 else v } }
+        Stepper("Low SpO₂ alert", vm.settings.spo2Low, "%", 0, 95, 1, offText = "Off") { v -> vm.change { spo2Low = if (v < 80) 0 else v } }
+        Text("Wellness alerts only, not a medical device.", color = Palette.Dim, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun AlarmsPage(vm: WatchViewModel) {
+    val ctx = LocalContext.current
+    val alarms = vm.settings.alarms
+    fun save(list: List<WatchAlarm>) = vm.change(false) { this.alarms = list }.also { io.github.daneshselwal.cmfcompanion.sync.WatchLink.settingsChanged() }
+    Panel {
+        if (alarms.isEmpty()) Text("No alarms. The list here replaces the alarms on the watch.", color = Palette.Dim, fontSize = 13.sp)
+        alarms.forEachIndexed { i, a ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clickable {
+                    TimePickerDialog(ctx, { _, h, m -> save(alarms.toMutableList().also { it[i] = a.copy(hour = h, minute = m) }) }, a.hour, a.minute, vm.settings.time24h).show()
+                }) {
+                    BigValue("%02d:%02d".format(a.hour, a.minute), size = 28.sp, color = if (a.enabled) Palette.Text else Palette.Dim)
+                    Text(repeatText(a.repeat), color = Palette.Dim, fontSize = 12.sp)
+                }
+                Switch(a.enabled, { v -> save(alarms.toMutableList().also { it[i] = a.copy(enabled = v) }) }, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                listOf("M", "T", "W", "T", "F", "S", "S").forEachIndexed { d, label ->
+                    val bit = 1 shl d
+                    val on = a.repeat and bit != 0
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(if (on) Palette.Accent else Palette.CardHi)
+                            .clickable { save(alarms.toMutableList().also { it[i] = a.copy(repeat = a.repeat xor bit) }) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(label, fontSize = 12.sp, color = if (on) androidx.compose.ui.graphics.Color.Black else Palette.Dim) }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { save(alarms.toMutableList().also { it.removeAt(i) }) }) { Text("Delete") }
+            }
+        }
+        if (alarms.size < 10) {
+            Button(onClick = { TimePickerDialog(ctx, { _, h, m -> save(alarms + WatchAlarm(h, m)) }, 7, 0, vm.settings.time24h).show() }) { Text("Add alarm") }
+        }
+    }
+}
+
+private fun repeatText(r: Int): String = when (r) {
+    0 -> "Once"
+    0x7f -> "Every day"
+    0x1f -> "Weekdays"
+    0x60 -> "Weekends"
+    else -> listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").filterIndexed { i, _ -> r and (1 shl i) != 0 }.joinToString(" ")
+}
+
+@Composable
+private fun FacesPage(vm: WatchViewModel) {
+    val ctx = LocalContext.current
+    var pending by remember { mutableStateOf<ByteArray?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes != null && bytes.size < 8_000_000) pending = bytes else error = "Couldn't read that file (or it is larger than 8 MB)."
+        }
+    }
+    Panel {
+        Text(
+            "Install a CMF watch-face file (.bin) on the watch. The app checks the file's structure and checksums first, " +
+                "so firmware or other files are never sent. Watch faces you made or downloaded yourself work; " +
+                "Nothing's own faces can't be bundled in this app.",
+            color = Palette.Dim, fontSize = 13.sp,
+        )
+        Button(enabled = !vm.busy && vm.faceProgress == null, onClick = { error = null; pick.launch(arrayOf("*/*")) }) { Text("Choose watch-face file") }
+        vm.faceProgress?.let {
+            Text("Installing… $it%")
+            LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth(), color = Palette.Accent)
+            Text("Keep the watch close until it finishes.", color = Palette.Dim, fontSize = 12.sp)
+        }
+        error?.let { Text(it, color = Palette.Heart, fontSize = 13.sp) }
+    }
+    pending?.let { bytes ->
+        val face = io.github.daneshselwal.cmfcompanion.protocol.Features.checkWatchface(bytes)
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(if (face != null) "Install \"${face.name}\"?" else "Not a watch face") },
+            text = {
+                Text(
+                    if (face != null) "${bytes.size / 1024} KB. The watch stores it as a new face. This takes a minute or two; keep the watch next to the phone."
+                    else "This file failed the watch-face checks, so it will not be sent.",
+                )
+            },
+            confirmButton = {
+                if (face != null) TextButton(onClick = { error = vm.uploadWatchface(bytes); pending = null }) { Text("Install") }
+                else TextButton(onClick = { pending = null }) { Text("OK") }
+            },
+            dismissButton = { if (face != null) TextButton(onClick = { pending = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun RemindersPage(vm: WatchViewModel) {
+    val ctx = LocalContext.current
+    val s = vm.settings
+    Panel {
+        Toggle("Stand-up reminder", "Nudge when you've been still too long", s.standOn) { v -> vm.change { standOn = v } }
+        Stepper("Every", s.standMinutes, "min", 30, 180, 15) { v -> vm.change { standMinutes = v } }
+    }
+    Panel {
+        Toggle("Drink-water reminder", "Regular hydration nudges", s.waterOn) { v -> vm.change { waterOn = v } }
+        Stepper("Every", s.waterMinutes, "min", 30, 180, 15) { v -> vm.change { waterMinutes = v } }
+    }
+    Panel {
+        SectionTitle("Quiet hours (no reminders)")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = { TimePickerDialog(ctx, { _, h, m -> vm.change { quietStart = h * 60 + m } }, s.quietStart / 60, s.quietStart % 60, s.time24h).show() }) {
+                Text("From %02d:%02d".format(s.quietStart / 60, s.quietStart % 60))
+            }
+            TextButton(onClick = { TimePickerDialog(ctx, { _, h, m -> vm.change { quietEnd = h * 60 + m } }, s.quietEnd / 60, s.quietEnd % 60, s.time24h).show() }) {
+                Text("To %02d:%02d".format(s.quietEnd / 60, s.quietEnd % 60))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisplayPage(vm: WatchViewModel) {
+    val s = vm.settings
+    Panel {
+        Toggle("Raise to wake", "Screen turns on when you lift your wrist", s.liftToWake) { v -> vm.change { liftToWake = v } }
+        Toggle("24-hour time", "Otherwise 12-hour with AM/PM", s.time24h) { v -> vm.change { time24h = v } }
+        Toggle("Metric units", "Kilometres (off: miles)", s.metric) { v -> vm.change { metric = v } }
+        Toggle("Celsius", "Off: Fahrenheit", s.celsius) { v -> vm.change { celsius = v } }
+        Stepper("Daily step goal", s.stepGoal, "steps", 1000, 50000, 1000) { v -> vm.change { stepGoal = v } }
+    }
+    OutlinedButton(enabled = !vm.busy, onClick = { vm.resendSettings() }) { Text("Send all settings to the watch again") }
+}
+
+@Composable
+private fun WeatherPage(vm: WatchViewModel) {
+    val ctx = LocalContext.current
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.change(false) { weatherEnabled = ok }
+        if (ok) vm.sendWeatherNow()
+    }
+    Panel {
+        Toggle("Weather on the watch", "Updated every 3 hours while connected", vm.settings.weatherEnabled) { v ->
+            if (v && !WeatherFetcher.hasLocationPermission(ctx)) perm.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            else vm.change(false) { weatherEnabled = v }
+        }
+        Text(
+            "Uses Open-Meteo (free, no account). Only your approximate position (rounded to about 1 km) is sent to it, nothing else.",
+            color = Palette.Dim, fontSize = 12.sp,
+        )
+        if (vm.settings.weatherEnabled) OutlinedButton(enabled = !vm.busy, onClick = { vm.sendWeatherNow() }) { Text("Update weather now") }
+    }
+}
+
+@Composable
+private fun ContactsPage(vm: WatchViewModel) {
+    val ctx = LocalContext.current
+    val contacts = vm.settings.contacts
+    fun save(list: List<WatchContact>) {
+        vm.change(false) { this.contacts = list }
+        io.github.daneshselwal.cmfcompanion.sync.WatchLink.settingsChanged()
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val uri = r.data?.data ?: return@rememberLauncherForActivityResult
+        ctx.contentResolver.query(
+            uri, arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null,
+        )?.use { c ->
+            if (c.moveToFirst()) save(contacts + WatchContact(c.getString(0) ?: "", c.getString(1) ?: ""))
+        }
+    }
+    Panel {
+        if (contacts.isEmpty()) Text("No contacts on the watch yet. The list here replaces the watch's contacts.", color = Palette.Dim, fontSize = 13.sp)
+        contacts.forEachIndexed { i, c ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(c.name)
+                    Text(c.number, color = Palette.Dim, fontSize = 12.sp)
+                }
+                TextButton(onClick = { save(contacts.toMutableList().also { it.removeAt(i) }) }) { Text("Remove") }
+            }
+        }
+        if (contacts.size < 20) {
+            Button(onClick = { pick.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)) }) { Text("Add contact") }
+        }
+    }
+}
+
+@Composable
+private fun MusicPage(vm: WatchViewModel) {
+    Panel {
+        Toggle("Music control", "Show the playing track on the watch; play, pause, skip, volume from the watch", vm.settings.musicControl) { v -> vm.change(false) { musicControl = v } }
+        Toggle("Find my phone", "The watch can make this phone ring loudly", vm.settings.findPhone) { v -> vm.change(false) { findPhone = v } }
+        Text("Both need Stay connected and notification access (Android gives media control through it).", color = Palette.Dim, fontSize = 12.sp)
+    }
+    Panel {
+        SectionTitle("Find my watch")
+        Text("Makes the watch ring and vibrate.", color = Palette.Dim, fontSize = 13.sp)
+        OutlinedButton(enabled = !vm.busy, onClick = { vm.findWatch() }) { Text("Ring the watch") }
+    }
+}
+
+@Composable
+private fun AdvancedPage(vm: WatchViewModel, onCheck: () -> Unit, onPickKeyFile: () -> Unit) {
     val log by vm.log.collectAsState()
     val history by remember { vm.dao.syncHistory() }.collectAsState(initial = emptyList())
-    var advanced by remember { mutableStateOf(false) }
     var pasting by remember { mutableStateOf(false) }
     var pasted by remember { mutableStateOf("") }
     var confirmForget by remember { mutableStateOf(false) }
-
-    ScreenColumn {
-        Header("Watch", vm.info.name ?: "Not connected", vm, onSync)
-        if (!vm.paired) {
-            ConnectCard(vm, onConnect)
-        } else {
-            Panel {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val b = vm.info.battery
-                    Ring((b ?: 0) / 100f, if ((b ?: 100) <= 20) Palette.Heart else Palette.Steps, 84.dp, 9.dp) {
-                        Text(b?.let { "$it%" } ?: "—", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                    }
-                    Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(vm.info.name ?: "CMF watch", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text(if (vm.info.charging) "Charging" else "Battery", color = Palette.Dim, fontSize = 13.sp)
-                        Text("Firmware ${vm.info.firmware ?: "—"}", color = Palette.Dim, fontSize = 13.sp)
-                        vm.info.seenAt?.let { Text("Last seen ${vm.day(it)} ${vm.time(it)}", color = Palette.Dim, fontSize = 13.sp) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = !vm.busy, onClick = onSync) { Text("Sync now") }
-                    OutlinedButton(enabled = !vm.busy, onClick = onCheck) { Text("Check watch") }
-                }
-            }
-
-            Panel {
-                SectionTitle("All-day monitoring on the watch")
-                Toggle("Heart rate", "Continuous heart rate through the day", vm.monitorHr) { vm.setMonitoring(hr = it) }
-                Toggle("Blood oxygen (SpO₂)", "Periodic SpO₂, mostly while still / asleep", vm.monitorSpo2) { vm.setMonitoring(spo2 = it) }
-                Toggle("Stress", "Stress estimate from heart-rate variability", vm.monitorStress) { vm.setMonitoring(stress = it) }
-                Text("Applied on the next sync. More monitoring uses more watch battery.", color = Palette.Dim, fontSize = 11.sp)
-            }
-
-            Panel {
-                SectionTitle("App")
-                Toggle("Auto-sync every hour", "Keeps data flowing even when the app is closed", vm.autoSync) { vm.updateAutoSync(it) }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Daily step goal")
-                        Text("${vm.stepGoal} steps", color = Palette.Dim, fontSize = 12.sp)
-                    }
-                    TextButton(onClick = { vm.updateStepGoal(vm.stepGoal - 1000) }) { Text("−") }
-                    TextButton(onClick = { vm.updateStepGoal(vm.stepGoal + 1000) }) { Text("+") }
-                }
-            }
+    val ctx = LocalContext.current
+    Panel {
+        Toggle("Auto-sync every hour", "Backup sync even if the connection service is stopped", vm.autoSync) { vm.updateAutoSync(it) }
+        vm.keyFingerprint?.let { Text("Key fingerprint $it (the key itself never leaves this phone)", color = Palette.Dim, fontSize = 12.sp) }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(enabled = !vm.busy && vm.paired, onClick = onCheck) { Text("Check watch") }
+            TextButton(onClick = { pasting = !pasting }) { Text(if (pasting) "Cancel" else "Paste key") }
+            TextButton(onClick = onPickKeyFile) { Text("Key file") }
         }
-
+        if (pasting) {
+            OutlinedTextField(pasted, { pasted = it }, label = { Text("32 hex characters") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { vm.importKey(pasted); pasted = ""; pasting = false }) { Text("Save key") }
+        }
+        if (vm.paired) TextButton(enabled = !vm.busy, onClick = { confirmForget = true }) { Text("Forget watch", color = Palette.Heart) }
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            Text("Tip: allow notifications for this app so the connection status and find-my-phone alert can show.", color = Palette.Dim, fontSize = 12.sp)
+        }
+    }
+    if (history.isNotEmpty()) {
         Panel {
-            SectionTitle("Claude")
-            Text("Send a 7-day summary (steps, heart rate, sleep, SpO₂, stress) to the Claude app, or save it to Drive.", color = Palette.Dim, fontSize = 13.sp)
-            OutlinedButton(onClick = onShareSummary) { Text("Send 7-day summary to Claude") }
+            SectionTitle("Recent syncs")
+            history.take(8).forEach { h -> KeyValue("${vm.day(h.finishedAt)} ${vm.time(h.finishedAt)}", "${h.records} records") }
         }
-
-        if (history.isNotEmpty()) {
-            Panel {
-                SectionTitle("Recent syncs")
-                history.take(6).forEach { h -> KeyValue("${vm.day(h.finishedAt)} ${vm.time(h.finishedAt)}", "${h.records} records") }
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced" else "Advanced") }
-            if (advanced) {
-                TextButton(onClick = { pasting = !pasting }) { Text(if (pasting) "Cancel" else "Paste key") }
-                TextButton(onClick = onPickKeyFile) { Text("Key file") }
-                if (vm.paired) TextButton(enabled = !vm.busy, onClick = { confirmForget = true }) { Text("Forget watch") }
-            }
-        }
-        if (advanced) {
-            vm.keyFingerprint?.let { Text("Key fingerprint $it (the key itself never leaves this phone)", color = Palette.Dim, fontSize = 12.sp) }
-            if (pasting) {
-                OutlinedTextField(pasted, { pasted = it }, label = { Text("32 hex characters") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(onClick = { vm.importKey(pasted); pasted = ""; pasting = false }) { Text("Save key") }
-            }
-            Panel {
-                SectionTitle("Log")
-                log.take(80).forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Palette.Dim) }
-            }
-        }
-        if (confirmForget) {
-            AlertDialog(
-                onDismissRequest = { confirmForget = false },
-                title = { Text("Forget this watch?") },
-                text = { Text("Removes the key from this phone. Your synced data stays. To use the watch again, reset or unbind it and tap Connect watch.") },
-                confirmButton = { TextButton(onClick = { vm.forgetWatch(); confirmForget = false }) { Text("Forget") } },
-                dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
-            )
-        }
-        Disclaimer()
+    }
+    Panel {
+        SectionTitle("Log")
+        log.take(120).forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Palette.Dim) }
+    }
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text("Forget this watch?") },
+            text = { Text("Removes the key from this phone. Your synced data stays. To use the watch again, reset or unbind it and tap Connect watch.") },
+            confirmButton = { TextButton(onClick = { vm.forgetWatch(); confirmForget = false }) { Text("Forget") } },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -141,5 +472,20 @@ private fun Toggle(title: String, sub: String, checked: Boolean, onChange: (Bool
             Text(sub, color = Palette.Dim, fontSize = 12.sp)
         }
         Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent))
+    }
+}
+
+@Composable
+private fun Stepper(title: String, value: Int, unit: String, min: Int, max: Int, step: Int, offText: String? = null, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(if (value == 0 && offText != null) offText else "$value $unit", color = Palette.Dim, fontSize = 12.sp)
+        }
+        TextButton(onClick = { onChange((value - step).coerceIn(min, max)) }) { Text("−", fontSize = 20.sp) }
+        TextButton(onClick = {
+            val start = if (value == 0 && offText != null) maxOf(min, when (unit) { "%" -> 90; else -> if (title.contains("High")) 120 else 40 }) else value + step
+            onChange(start.coerceIn(min, max))
+        }) { Text("+", fontSize = 20.sp) }
     }
 }

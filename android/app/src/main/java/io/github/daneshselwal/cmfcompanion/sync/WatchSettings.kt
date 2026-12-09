@@ -1,0 +1,91 @@
+package io.github.daneshselwal.cmfcompanion.sync
+
+import android.content.Context
+import android.text.format.DateFormat
+import io.github.daneshselwal.cmfcompanion.protocol.WatchAlarm
+import io.github.daneshselwal.cmfcompanion.protocol.WatchContact
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Everything the user sets for the watch. Changing a watch setting marks it to be sent. */
+class WatchSettings(context: Context) {
+    private val app = context.applicationContext
+    private val p = app.getSharedPreferences("watch_settings", Context.MODE_PRIVATE)
+
+    private fun bool(k: String, d: Boolean) = p.getBoolean(k, d)
+    private fun int(k: String, d: Int) = p.getInt(k, d)
+    private fun put(k: String, v: Any, watch: Boolean = true) {
+        val e = p.edit()
+        when (v) {
+            is Boolean -> e.putBoolean(k, v)
+            is Int -> e.putInt(k, v)
+            is String -> e.putString(k, v)
+        }
+        if (watch) e.putBoolean("dirty", true)
+        e.apply()
+    }
+
+    /** True when some watch setting changed and has not been sent yet. */
+    var dirty: Boolean
+        get() = p.getBoolean("dirty", true)
+        set(v) { p.edit().putBoolean("dirty", v).apply() }
+
+    // App behaviour (not sent to the watch)
+    var keepConnected: Boolean get() = bool("keepConnected", true); set(v) = put("keepConnected", v, false)
+    var forwardNotifications: Boolean get() = bool("forwardNotifications", true); set(v) = put("forwardNotifications", v, false)
+    var forwardOnlyWhenScreenOff: Boolean get() = bool("notifScreenOff", false); set(v) = put("notifScreenOff", v, false)
+    var mutedApps: Set<String>
+        get() = p.getStringSet("mutedApps", emptySet()) ?: emptySet()
+        set(v) { p.edit().putStringSet("mutedApps", v).apply() }
+    var weatherEnabled: Boolean get() = bool("weather", false); set(v) = put("weather", v, false)
+    var musicControl: Boolean get() = bool("music", true); set(v) = put("music", v, false)
+    var findPhone: Boolean get() = bool("findPhone", true); set(v) = put("findPhone", v, false)
+
+    // Watch settings
+    var stepGoal: Int get() = int("stepGoal", 8000); set(v) = put("stepGoal", v.coerceIn(1000, 50000))
+    var metric: Boolean get() = bool("metric", true); set(v) = put("metric", v)
+    var celsius: Boolean get() = bool("celsius", true); set(v) = put("celsius", v)
+    var time24h: Boolean get() = bool("time24h", DateFormat.is24HourFormat(app)); set(v) = put("time24h", v)
+    var liftToWake: Boolean get() = bool("liftToWake", true); set(v) = put("liftToWake", v)
+    var standOn: Boolean get() = bool("standOn", false); set(v) = put("standOn", v)
+    var standMinutes: Int get() = int("standMinutes", 60); set(v) = put("standMinutes", v.coerceIn(30, 180))
+    var waterOn: Boolean get() = bool("waterOn", false); set(v) = put("waterOn", v)
+    var waterMinutes: Int get() = int("waterMinutes", 60); set(v) = put("waterMinutes", v.coerceIn(30, 180))
+    /** Quiet hours for stand / water reminders, minutes of day. */
+    var quietStart: Int get() = int("quietStart", 22 * 60); set(v) = put("quietStart", v)
+    var quietEnd: Int get() = int("quietEnd", 8 * 60); set(v) = put("quietEnd", v)
+    var hrHigh: Int get() = int("hrHigh", 0); set(v) = put("hrHigh", v)
+    var hrLow: Int get() = int("hrLow", 0); set(v) = put("hrLow", v)
+    var spo2Low: Int get() = int("spo2Low", 0); set(v) = put("spo2Low", v)
+    var callAlerts: Boolean get() = bool("callAlerts", true); set(v) = put("callAlerts", v)
+
+    var alarms: List<WatchAlarm>
+        get() = runCatching {
+            val a = JSONArray(p.getString("alarms", "[]"))
+            (0 until a.length()).map { i ->
+                a.getJSONObject(i).let { WatchAlarm(it.getInt("h"), it.getInt("m"), it.getBoolean("on"), it.getInt("r")) }
+            }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val a = JSONArray()
+            v.forEach { a.put(JSONObject().put("h", it.hour).put("m", it.minute).put("on", it.enabled).put("r", it.repeat)) }
+            p.edit().putString("alarms", a.toString()).putBoolean("alarmsDirty", true).apply()
+        }
+    var alarmsDirty: Boolean
+        get() = p.getBoolean("alarmsDirty", false)
+        set(v) { p.edit().putBoolean("alarmsDirty", v).apply() }
+
+    var contacts: List<WatchContact>
+        get() = runCatching {
+            val a = JSONArray(p.getString("contacts", "[]"))
+            (0 until a.length()).map { i -> a.getJSONObject(i).let { WatchContact(it.getString("n"), it.getString("p")) } }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val a = JSONArray()
+            v.forEach { a.put(JSONObject().put("n", it.name).put("p", it.number)) }
+            p.edit().putString("contacts", a.toString()).putBoolean("contactsDirty", true).apply()
+        }
+    var contactsDirty: Boolean
+        get() = p.getBoolean("contactsDirty", false)
+        set(v) { p.edit().putBoolean("contactsDirty", v).apply() }
+}

@@ -95,19 +95,18 @@ enum class Cmd(val cmd1: Int, val cmd2: Int) {
         /** Sent unencrypted. Everything else is AES-CBC. */
         val PLAINTEXT: Set<Cmd> = setOf(AUTH_PAIR_REPLY, AUTH_PAIR_REQUEST, DATA_CHUNK_WRITE_AGPS, DATA_CHUNK_WRITE_FIRMWARE, DATA_CHUNK_WRITE_WATCHFACE)
 
-        /** Never sent: factory reset and firmware / watch-face / AGPS transfers (write flash or wipe). */
+        /**
+         * Never sent: factory reset and firmware / AGPS transfers. Watch-face upload was unblocked on the
+         * boss's request (2026-12-09); it has its own confirm step in the app.
+         */
         val BLOCKED: Set<Cmd> = setOf(
             DATA_CHUNK_WRITE_AGPS,
             DATA_CHUNK_WRITE_FIRMWARE,
-            DATA_CHUNK_WRITE_WATCHFACE,
             DATA_TRANSFER_AGPS_FINISH_ACK_2,
             DATA_TRANSFER_AGPS_INIT_REQUEST,
             DATA_TRANSFER_FIRMWARE_FINISH_ACK_2,
             DATA_TRANSFER_FIRMWARE_INIT_1_REQUEST,
             DATA_TRANSFER_FIRMWARE_INIT_2_REQUEST,
-            DATA_TRANSFER_WATCHFACE_FINISH_ACK_2,
-            DATA_TRANSFER_WATCHFACE_INIT_1_REQUEST,
-            DATA_TRANSFER_WATCHFACE_INIT_2_REQUEST,
             FACTORY_RESET,
         )
     }
