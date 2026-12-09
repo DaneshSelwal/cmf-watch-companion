@@ -1,6 +1,7 @@
 package io.github.daneshselwal.cmfcompanion
 
 import io.github.daneshselwal.cmfcompanion.protocol.Cmd
+import io.github.daneshselwal.cmfcompanion.protocol.FaceList
 import io.github.daneshselwal.cmfcompanion.protocol.Features
 import io.github.daneshselwal.cmfcompanion.protocol.MusicButton
 import io.github.daneshselwal.cmfcompanion.protocol.WatchAlarm
@@ -133,5 +134,15 @@ class PlaintextReplyTest {
         val frame = hex("f50005ffff000100010052") + body + io.github.daneshselwal.cmfcompanion.protocol.Frame.crc32le(body)
         val msg = io.github.daneshselwal.cmfcompanion.protocol.FrameDecoder(ByteArray(16)).feed(frame).single()
         assertEquals(1, msg.payload.size)
+    }
+
+    @Test
+    fun faceListFromHardwareSample() {
+        // cmf-watch-utils ble.md sample: header 01 02 03 07, three ids, then CRC.
+        val p = "0102030745010000d03f5171dc9c4d3a33490fc2".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val l = FaceList.parse(p)!!
+        assertEquals(3, l.count)
+        assertEquals(7, l.capacity)
+        assertEquals(listOf(325L, 1901150160L, 978164956L), l.ids)
     }
 }

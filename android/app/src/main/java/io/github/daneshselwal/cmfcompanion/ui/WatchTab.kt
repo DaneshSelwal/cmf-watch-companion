@@ -307,6 +307,22 @@ private fun FacesPage(vm: WatchViewModel) {
             f to preview
         }
     }
+    Panel {
+        SectionTitle("On your watch")
+        val list = remember(vm.settings.faceListHex) {
+            vm.settings.faceListHex.takeIf { it.length >= 8 }?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
+                ?.let { io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(it) }
+        }
+        val ours = vm.settings.installedFaces.size
+        if (list == null) {
+            Text("The watch hasn't sent its face list yet. It does when it connects.", color = Palette.Dim, fontSize = 13.sp)
+        } else {
+            Text("${list.count} faces from the watch/Nothing X + $ours added by this app. The watch holds about 6.", fontSize = 13.sp)
+            if (list.count + ours >= 6) {
+                Text("The watch looks full: a new face will be refused. Delete one first, on the watch (press and hold the face) or below.", color = Palette.Accent, fontSize = 13.sp)
+            }
+        }
+    }
     if (faces.isNotEmpty()) {
         Panel {
             SectionTitle("Made for you")

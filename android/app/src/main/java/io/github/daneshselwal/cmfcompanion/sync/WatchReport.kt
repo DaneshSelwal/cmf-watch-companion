@@ -76,9 +76,9 @@ class WatchReport(private val ctx: Context, private val dao: HealthDao) {
         traffic.forEach { line(it) }
         line("```")
         line()
-        line("## App log (newest last)")
+        line("## App log (saved across restarts, last 800 lines, newest last)")
         line("```")
-        AppLog.lines.value.reversed().forEach { line(it) }
+        AppLog.saved().takeLast(800).forEach { line(it) }
         line("```")
         return sb.toString()
     }
@@ -134,6 +134,19 @@ class WatchReport(private val ctx: Context, private val dao: HealthDao) {
                 }
                 line()
             }
+
+            line("### Messages the watch sent on this connection (latest of each type)")
+            line("Includes messages sent at connect time, before the report started (for example the face list a055).")
+            line("```")
+            c.seen.toSortedMap().forEach { (name, p) ->
+                val shown = if (name.startsWith("CONTACTS")) p.map { if (it in 0x30..0x39) '#'.code.toByte() else it }.toByteArray() else p
+                line("$name ${shown.size} B: ${hex(shown)}")
+                if (name == "UNKNOWN ffff/a055") io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(p)?.let {
+                    line("  → face list: ${it.count} listed, capacity ${it.capacity}, ids ${it.ids}")
+                }
+            }
+            line("```")
+            line()
 
             status("Report: listening to the watch for 20 s…")
             line("### Unprompted messages (20 s of listening, nothing sent)")

@@ -82,6 +82,9 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     /** Messages the watch sends on its own (find phone, music buttons) go here, not into the queue. */
     var onEvent: ((Message) -> Unit)? = null
 
+    /** Latest payload of every message type the watch sent on this link (for the report and face list). */
+    val seen = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
     /** Sees every decoded message (channel name, message) before routing. Used by the watch report. */
     var onAnyMessage: ((String, Message) -> Unit)? = null
 
@@ -133,6 +136,7 @@ class WatchConnection(private val context: Context, private val log: (String) ->
                 else -> return
             }
             decoder.feed(value).forEach { m ->
+                seen[m.name] = m.payload
                 onAnyMessage?.invoke(if (c.uuid == Uuids.CMD_READ) "cmd" else "data", m)
                 // The watch pushes BATTERY (level, charging) on its own; keep the latest, don't queue it.
                 when (m.cmd) {

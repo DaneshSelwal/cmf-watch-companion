@@ -142,12 +142,15 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
                         c.installWatchface(old, newId = 0, oldId = face.id) {}
                         change(false) { installedFaces = installedFaces - face.name }
                     }
+                    AppLog.add("face upload: \"${face.name}\" id ${face.id}, ${bytes.size} B; watch list ${settings.faceListHex.ifEmpty { "unknown" }}, app-installed ${settings.installedFaces}")
                     val code = c.installWatchface(bytes, newId = face.id) { p -> faceProgress = p }
-                    if (code != 1 && code != 0x0A) error("watch reported failure (code $code)")
+                    AppLog.add("face upload finished with code $code")
+                    WatchLink.rememberFaceList(c)
+                    if (code == 0x0A) error("the watch kept the file but did not add it. Usually all face slots are full: delete a face on the watch (press and hold the face → delete) or here, then try again")
+                    if (code != 1) error("watch reported failure (code $code)")
                     java.io.File(dir, "${face.id}.bin").writeBytes(bytes)
                     change(false) { installedFaces = installedFaces + (face.name to face.id) }
-                    resultMessage = if (code == 1) "\"${face.name}\" installed and shown on the watch"
-                    else "\"${face.name}\" stored but not activated: the watch may be full (6 faces). Delete one and retry."
+                    resultMessage = "\"${face.name}\" installed. If the watch still shows the old face, press and hold the watch face and pick it."
                 }
             } finally {
                 faceProgress = null
@@ -163,7 +166,9 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
             val f = java.io.File(getApplication<Application>().filesDir, "faces/$id.bin")
             val bytes = if (f.exists()) f.readBytes() else error("the original file is gone; can't delete from the app")
             val code = WatchLink.use { it.installWatchface(bytes, newId = 0, oldId = id) {} }
-            if (code != 1) error("watch said code $code")
+            AppLog.add("face delete \"$name\" id $id finished with code $code")
+            if (code == 0x0A) resultMessage = "\"$name\" was not on the watch any more; removed it from the list"
+            else if (code != 1) error("watch said code $code")
             f.delete()
             change(false) { installedFaces = installedFaces - name }
             null

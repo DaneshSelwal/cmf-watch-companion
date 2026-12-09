@@ -87,6 +87,9 @@ class WatchSettings(context: Context) {
             p.edit().putString("contacts", a.toString()).putBoolean("contactsDirty", true).apply()
         }
     /** Watch faces we installed: name → id (the watch doesn't list side-loaded faces). */
+    /** Last 0xA055 list from the watch, as hex ("" if never seen). */
+    var faceListHex: String get() = p.getString("faceListHex", "") ?: ""; set(v) = put("faceListHex", v, false)
+
     var installedFaces: Map<String, Int>
         get() = runCatching {
             val o = JSONObject(p.getString("faces", "{}"))

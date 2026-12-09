@@ -27,9 +27,27 @@ object AppLog {
     private val _lines = MutableStateFlow<List<String>>(emptyList())
     val lines: StateFlow<List<String>> = _lines
 
+    private var file: File? = null
+
+    /** Keeps the log across app restarts (filesDir/app_log.txt, last 1500 lines). Never holds keys. */
+    fun init(ctx: Context) = synchronized(this) {
+        if (file != null) return
+        val f = File(ctx.filesDir, "app_log.txt")
+        file = f
+        val old = runCatching { f.readLines().takeLast(1500) }.getOrDefault(emptyList())
+        _lines.value = (old.reversed() + _lines.value).take(300)
+        if (old.size >= 1500) runCatching { f.writeText(old.joinToString("\n", postfix = "\n")) }
+    }
+
+    /** The whole saved log, oldest first. */
+    fun saved(): List<String> = runCatching { file?.readLines() }.getOrNull() ?: _lines.value.reversed()
+
     fun add(line: String) {
-        val entry = "${fmt.format(Date())}  $line"
-        synchronized(this) { _lines.value = (listOf(entry) + _lines.value).take(300) }
+        val entry = "${SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(Date())}  $line"
+        synchronized(this) {
+            _lines.value = (listOf(entry) + _lines.value).take(300)
+            runCatching { file?.appendText(entry + "\n") }
+        }
     }
 }
 

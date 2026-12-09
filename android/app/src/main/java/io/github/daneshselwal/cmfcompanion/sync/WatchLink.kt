@@ -33,6 +33,7 @@ object WatchLink {
 
     fun init(context: Context) {
         if (!::app.isInitialized) app = context.applicationContext
+        AppLog.init(app)
     }
 
     /** Run [block] on a live, authenticated connection, connecting first if needed. */
@@ -142,7 +143,18 @@ object WatchLink {
         val b = c.battery()
         sync.saveSeen(fw, b?.level, b?.charging)
         AppLog.add("battery ${b?.level ?: "unknown"}%, firmware $fw")
+        rememberFaceList(c)
         MediaBridge.push(app)
+    }
+
+    /** Store the watch's installed-face list (0xA055) if it sent one on this link. */
+    fun rememberFaceList(c: WatchConnection) {
+        val p = c.seen["UNKNOWN ffff/a055"] ?: return
+        val hex = p.joinToString("") { "%02x".format(it) }
+        WatchSettings(app).faceListHex = hex
+        io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(p)?.let {
+            AppLog.add("watch faces listed: ${it.count} of capacity ${it.capacity}, ids ${it.ids}")
+        }
     }
 
     /** Send watch settings that changed (or all of them with [force]). */

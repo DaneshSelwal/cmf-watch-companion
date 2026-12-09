@@ -189,7 +189,28 @@ object Features {
 
     // ---------- watch-face files ----------
 
-    data class WatchfaceFile(val name: String, val size: Int) {
+    /**
+ * 0xA055 installed-dial list the watch sends after auth: [?, ?, count, capacity] then count × u32 LE
+ * ids (cmf-watch-utils). Faces added from a phone ("side-loaded") are NOT listed.
+ */
+data class FaceList(val count: Int, val capacity: Int, val ids: List<Long>) {
+    companion object {
+        fun parse(p: ByteArray): FaceList? {
+            if (p.size < 4) return null
+            val count = p[2].toInt() and 0xFF
+            val capacity = p[3].toInt() and 0xFF
+            val ids = (0 until count).mapNotNull { i ->
+                val o = 4 + i * 4
+                if (o + 4 > p.size) null
+                else (p[o].toLong() and 0xFF) or ((p[o + 1].toLong() and 0xFF) shl 8) or
+                    ((p[o + 2].toLong() and 0xFF) shl 16) or ((p[o + 3].toLong() and 0xFF) shl 24)
+            }
+            return FaceList(count, capacity, ids)
+        }
+    }
+}
+
+data class WatchfaceFile(val name: String, val size: Int) {
         val id: Int get() = dialId(name)
     }
 
