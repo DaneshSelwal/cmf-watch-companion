@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
@@ -17,6 +18,7 @@ import androidx.health.connect.client.records.metadata.DataOrigin
 import io.github.daneshselwal.cmfcompanion.data.ActivityRow
 import io.github.daneshselwal.cmfcompanion.data.HealthDb
 import io.github.daneshselwal.cmfcompanion.data.HeartRateRow
+import io.github.daneshselwal.cmfcompanion.data.RawRow
 import io.github.daneshselwal.cmfcompanion.data.RestingHrRow
 import io.github.daneshselwal.cmfcompanion.data.SleepSessionRow
 import io.github.daneshselwal.cmfcompanion.data.SleepStageRow
@@ -42,6 +44,7 @@ object HealthConnectImport {
         HealthPermission.getReadPermission(RestingHeartRateRecord::class),
         HealthPermission.getReadPermission(OxygenSaturationRecord::class),
         HealthPermission.getReadPermission(SleepSessionRecord::class),
+        HealthPermission.getReadPermission(ExerciseSessionRecord::class),
         // Without this Health Connect only gives the last 30 days.
         HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY,
     )
@@ -134,9 +137,51 @@ object HealthConnectImport {
                 SleepStageRow(it.startTime.epochSecond, start, (it.endTime.epochSecond - it.startTime.epochSecond).toInt(), stageCode(it.stage))
             })
         }
+        // Workouts Nothing X recorded (runs, walks, ...), stored in the watch's own workout layout
+        // so every workout screen and the Claude upload treat them the same way.
+        val sessions = runCatching { readAll(client, ExerciseSessionRecord::class, from, to) }.getOrDefault(emptyList())
+        val now = System.currentTimeMillis() / 1000
+        dao.raw(sessions.map { e ->
+            val a = e.startTime.epochSecond; val b = e.endTime.epochSecond
+            fun inside(t: Long) = t in a..b
+            val avgHr = hr.filter { inside(it.ts) && it.bpm > 0 }.map { it.bpm }.average().takeIf { !it.isNaN() }?.roundToInt()
+            val metres = dist.filter { inside(it.endTime.epochSecond) }.sumOf { it.distance.inMeters }.roundToInt()
+            val kcal = cal.filter { inside(it.endTime.epochSecond) }.sumOf { it.energy.inKilocalories }.roundToInt()
+            val st = steps.filter { inside(it.endTime.epochSecond) }.sumOf { it.count }.toInt()
+            RawRow(type = "WORKOUT_HC", hex = workoutHex(a, b, watchType(e.exerciseType), avgHr, kcal, st, metres), receivedAt = now)
+        })
         val days = activity.map { Instant.ofEpochSecond(it.ts).atZone(zone).toLocalDate() }.toSet().size
         val result = Result(activity.size, hr.size, resting.size, spo2.size, sleep.size, days)
-        AppLog.add("Health Connect import (Nothing X, before ${to}): $result")
+        AppLog.add("Health Connect import (Nothing X, before ${to}): $result, ${sessions.size} workouts")
         return result
+    }
+
+    /** Health Connect exercise type to the watch's workout code (see Workouts.TYPES). */
+    fun watchType(t: Int): Int = when (t) {
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING -> 0x02
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> 0x26
+        ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> 0x01
+        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> 0x1A
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING -> 0x05
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> 0x72
+        ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> 0x0F
+        ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING -> 0x13
+        ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> 0x5C
+        ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL -> 0x18
+        ExerciseSessionRecord.EXERCISE_TYPE_ROWING_MACHINE -> 0x0E
+        ExerciseSessionRecord.EXERCISE_TYPE_PILATES -> 0x2C
+        else -> 0x10
+    }
+
+    /** The watch's workout record layout (Workouts.parse reads it back). */
+    fun workoutHex(start: Long, end: Long, type: Int, avgHr: Int?, kcal: Int, steps: Int, metres: Int): String {
+        val dur = (end - start).coerceIn(0, 65535).toInt()
+        val pace = if (metres > 0) (dur * 1000L / metres).coerceAtMost(65535).toInt() else 0
+        val b = java.nio.ByteBuffer.allocate(34).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.putInt(start.toInt()); b.putShort(dur.toShort()); b.put(type.toByte())
+        b.put((avgHr ?: 0).coerceIn(0, 255).toByte()); b.putShort(kcal.coerceIn(0, 65535).toShort())
+        b.putInt(steps); b.putInt(metres); b.putShort(pace.toShort())
+        b.put(ByteArray(6)); b.putInt(end.toInt()); b.put(0); b.put(0)
+        return b.array().joinToString("") { "%02x".format(it) }
     }
 }

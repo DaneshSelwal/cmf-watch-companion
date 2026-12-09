@@ -32,4 +32,16 @@ class HealthConnectImportTest {
         assertEquals(3, HealthConnectImport.stageCode(6)) // REM
         assertEquals(0, HealthConnectImport.stageCode(1)) // awake
     }
+
+    @Test fun importedWorkoutReadsBackLikeAWatchWorkout() {
+        val hex = HealthConnectImport.workoutHex(1_765_000_000, 1_765_001_800, 0x02, 152, 410, 5200, 5030)
+        val w = io.github.daneshselwal.cmfcompanion.records.Workouts.parseHex(hex)!!
+        org.junit.Assert.assertEquals(1800, w.durationSec)
+        org.junit.Assert.assertEquals("Outdoor run", w.typeName)
+        org.junit.Assert.assertEquals(152, w.avgHr)
+        org.junit.Assert.assertEquals(5030, w.distanceM)
+        org.junit.Assert.assertEquals(410, w.calories)
+        org.junit.Assert.assertEquals(1_765_001_800L, w.end)
+        org.junit.Assert.assertTrue(w.isRun)
+    }
 }

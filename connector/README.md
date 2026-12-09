@@ -5,7 +5,7 @@ CMF Watch data. It runs free on Cloudflare Workers. Claude signs in with **your 
 and only the emails in `ALLOWED_EMAILS` get in. The phone app uploads daily aggregates (totals,
 hourly averages, sleep sessions) after each sync. Raw samples and GPS never leave the phone.
 
-Tools Claude gets (all read-only): `data_status`, `get_overview`, `get_day`, `get_sleep`, `get_trend`.
+Tools Claude gets (all read-only): `data_status`, `get_overview`, `get_day`, `get_sleep`, `get_workouts`, `get_trend`.
 
 ## One-time setup (about 15 minutes)
 

@@ -88,7 +88,7 @@ private enum class Page(val title: String, val sub: String, val glyph: String) {
 
 // Nothing X's device page: these eight tiles, in this order (ChatGPT voice is a switch tile).
 private val NX_TILES: List<Pair<String, Page?>> = listOf(
-    "Common sports" to Page.WORKOUTS, "ChatGPT voice" to null,
+    "Common sports" to Page.WORKOUTS, "Claude" to null,
     "Health monitoring" to Page.HEALTH, "Notifications" to Page.NOTIFICATIONS,
     "Widgets" to Page.CARDS, "Reminder" to Page.REMINDERS,
     "Device Settings" to Page.DEVICE_SETTINGS, "About" to Page.ADVANCED,
@@ -150,9 +150,20 @@ fun WatchTab(
             }
             if (vm.paired) TileGrid(NX_TILES) { (title, p), mod ->
                 when {
-                    p == null -> GridTile(title, mod, sub = "Off", height = 140.dp, trailing = {
-                        androidx.compose.material3.Switch(checked = false, onCheckedChange = null, enabled = false)
-                    })
+                    // Where Nothing X has "ChatGPT voice": open the Claude app on the phone
+                    p == null -> {
+                        val claude = remember { ctx.packageManager.getLaunchIntentForPackage("com.anthropic.claude") }
+                        GridTile(
+                            title, mod, sub = if (claude != null) "Talk to Claude on your phone" else "Install the Claude app",
+                            glyph = "✳", glyphColor = androidx.compose.ui.graphics.Color(0xFFD97757), height = 140.dp,
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(claude ?: android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("market://details?id=com.anthropic.claude")))
+                                }
+                            },
+                        )
+                    }
                     p == Page.WORKOUTS -> GridTile(title, mod, sub = "Workouts on the watch", glyph = "⤨", height = 140.dp, onClick = { page = p })
                     p == Page.REMINDERS -> GridTile(title, mod, sub = "Stand up, drink water", glyph = "☰", height = 140.dp, onClick = { page = p })
                     p == Page.ADVANCED -> GridTile(title, mod, sub = vm.info.name ?: "CMF watch", glyph = "ⓘ", height = 140.dp, onClick = { page = p })

@@ -35,6 +35,24 @@ export const DaySchema = z.object({
 		.max(10)
 		.optional(),
 	workouts: z.number().int().optional(),
+	workoutList: z
+		.array(
+			z.object({
+				type: z.string().max(40),
+				start: z.string().max(40),
+				end: z.string().max(40),
+				minutes: z.number(),
+				distanceKm: z.number().nullable().optional(),
+				calories: z.number().nullable().optional(),
+				steps: z.number().nullable().optional(),
+				avgHr: z.number().nullable().optional(),
+				pacePerKm: z.string().max(12).nullable().optional(),
+				zoneMinutes: z.array(z.number()).max(5).optional(),
+				trainingLoad: z.number().nullable().optional(),
+			}),
+		)
+		.max(20)
+		.optional(),
 });
 export type Day = z.infer<typeof DaySchema>;
 

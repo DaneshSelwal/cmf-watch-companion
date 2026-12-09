@@ -111,6 +111,22 @@ function createServer() {
 	);
 
 	server.registerTool(
+		"get_workouts",
+		{
+			description:
+				"Workouts (runs, walks, rides, ...) for the last N days: type, start, end, minutes, distance km, calories, steps, average heart rate, pace per km, minutes in each heart-rate zone (warm-up, fat burn, aerobic, anaerobic, maximum) and training load.",
+			inputSchema: z.object({ days: z.number().int().min(1).max(90).default(14), end_date: date.optional() }),
+			annotations: { readOnlyHint: true },
+		},
+		async ({ days, end_date }) => {
+			const end = end_date ?? (await latestDate());
+			if (!end) return text({ error: "No data uploaded yet." });
+			const rows = (await getRange(kv, end, days)).flatMap((d) => (d.workoutList ?? []).map((w) => ({ date: d.date, ...w })));
+			return text({ workouts: rows, count: rows.length, note: NOTE });
+		},
+	);
+
+	server.registerTool(
 		"get_trend",
 		{
 			description: "One metric per day over a period, with average, min and max, to spot trends.",

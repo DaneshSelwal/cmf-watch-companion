@@ -164,7 +164,9 @@ object ClaudeLink {
         val spo2 = dao.spo2List(from, to).filter { it.spo2 > 0 }
         // A night belongs to the day you wake up on.
         val sleeps = dao.sleepSessions(from, to).filter { it.wakeup in from until to }
-        if (act.isEmpty() && hr.isEmpty() && stress.isEmpty() && spo2.isEmpty() && sleeps.isEmpty() && resting == null) return null
+        val workouts = dao.workoutList().mapNotNull { io.github.daneshselwal.cmfcompanion.records.Workouts.parseHex(it.hex) }
+            .filter { it.start in from until to }.distinctBy { it.start }.sortedBy { it.start }
+        if (act.isEmpty() && hr.isEmpty() && stress.isEmpty() && spo2.isEmpty() && sleeps.isEmpty() && resting == null && workouts.isEmpty()) return null
 
         val o = JSONObject().put("date", d.toString()).put("timezone", zone.id)
         if (act.isNotEmpty()) {
@@ -207,6 +209,23 @@ object ClaudeLink {
                 )
             }
             o.put("sleep", arr)
+        }
+        if (workouts.isNotEmpty()) {
+            fun t(ts: Long) = Instant.ofEpochSecond(ts).atZone(zone).toLocalDateTime().toString()
+            val arr = JSONArray()
+            for (w in workouts.take(20)) {
+                val j = JSONObject().put("type", w.typeName).put("start", t(w.start)).put("end", t(w.end))
+                    .put("minutes", Math.round(w.durationSec / 6.0) / 10.0)
+                w.distanceM?.takeIf { it > 0 }?.let { j.put("distanceKm", Math.round(it / 10.0) / 100.0) }
+                w.calories?.let { j.put("calories", it) }
+                w.steps?.takeIf { it > 0 }?.let { j.put("steps", it) }
+                w.avgHr?.let { j.put("avgHr", it) }
+                w.paceSecPerKm?.let { j.put("pacePerKm", "%d:%02d".format(it / 60, it % 60)) }
+                if (w.zoneMinutes.isNotEmpty()) j.put("zoneMinutes", JSONArray(w.zoneMinutes))
+                w.trainingLoad?.let { j.put("trainingLoad", it) }
+                arr.put(j)
+            }
+            o.put("workouts", workouts.size).put("workoutList", arr)
         }
         return o
     }

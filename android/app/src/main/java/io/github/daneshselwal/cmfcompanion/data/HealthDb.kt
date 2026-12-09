@@ -134,8 +134,11 @@ abstract class HealthDao {
 
     @Query("SELECT COUNT(*) FROM raw_record") abstract fun rawCount(): Flow<Int>
 
-    @Query("SELECT * FROM raw_record WHERE type LIKE 'WORKOUT_V%' ORDER BY id DESC")
+    @Query("SELECT * FROM raw_record WHERE type LIKE 'WORKOUT_V%' OR type = 'WORKOUT_HC' ORDER BY id DESC")
     abstract fun workoutRows(): Flow<List<RawRow>>
+
+    @Query("SELECT * FROM raw_record WHERE type LIKE 'WORKOUT_V%' OR type = 'WORKOUT_HC'")
+    abstract suspend fun workoutList(): List<RawRow>
 
     @Query("SELECT * FROM gps WHERE ts >= :from AND ts <= :to ORDER BY ts")
     abstract suspend fun gpsBetween(from: Long, to: Long): List<GpsRow>
