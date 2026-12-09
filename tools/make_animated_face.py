@@ -58,7 +58,7 @@ def desk(d):
     d.rectangle([204, 341, 210, 388], fill=leg)
 
 
-def bot(d, body, eye="open", arm_up=(0, 0), breathe=0, lean=0):
+def bot(d, body, eye="open", arm_up=(0, 0), breathe=0, lean=0, arms=True):
     """Pixel Claude from the side, sitting, facing right. u = 8 px cells."""
     u = 8
     x0, y1 = 66 + lean, 346
@@ -66,7 +66,8 @@ def bot(d, body, eye="open", arm_up=(0, 0), breathe=0, lean=0):
     far = tuple(max(0, int(v * 0.72)) for v in body[:3])
     # far arm (behind the body), then legs, body, near arm
     hand_far = (154, 324 - 4 * arm_up[1])
-    d.line([(x0 + 6 * u, 322 + breathe), hand_far], fill=far, width=7)
+    if arms:
+        d.line([(x0 + 6 * u, 322 + breathe), hand_far], fill=far, width=7)
     d.rectangle([x0 + 5 * u, 338, x0 + 9 * u + 4, 346], fill=far)        # far thigh
     d.rectangle([x0 + 8 * u + 2, 346, x0 + 9 * u + 4, 382], fill=far)    # far shin
     d.rectangle([x0 + 4 * u, 338, x0 + 9 * u, 346], fill=body)           # near thigh
@@ -82,7 +83,8 @@ def bot(d, body, eye="open", arm_up=(0, 0), breathe=0, lean=0):
     else:                                                                 # asleep: a short low line
         d.rectangle([ex - 1, ey + u // 2 + 2, ex + u, ey + u // 2 + 4], fill=DARK)
     hand = (156, 324 - 4 * arm_up[0])
-    d.line([(x0 + 6 * u, 324 + breathe), hand], fill=body, width=8)
+    if arms:
+        d.line([(x0 + 6 * u, 324 + breathe), hand], fill=body, width=8)
     return hand
 
 
@@ -180,6 +182,41 @@ def night_frame(s: int) -> Image.Image:
     return im
 
 
+CLOCK_C, CLOCK_R = (96, 246), 38                     # small clock held over the bot's head
+
+
+def hold_frame() -> Image.Image:
+    """Bot in its chair holding a little clock up with both arms; the hands are widgets on top."""
+    im = bg_day()
+    d = ImageDraw.Draw(im, "RGBA")
+    chair(d)
+    desk(d)
+    laptop(d, True, glow=1)
+    body = ORANGE[:3]
+    bot(d, body, arms=False)
+    # hide the typing arms: repaint them raised
+    x0, u = 66, 8
+    cx, cy = CLOCK_C
+    far = tuple(int(v * 0.72) for v in body)
+    d.line([(x0 + 1 * u, 306), (cx - CLOCK_R + 4, cy + 10)], fill=far, width=7)
+    d.line([(x0 + 6 * u, 306), (cx + CLOCK_R - 4, cy + 10)], fill=body, width=8)
+    d.ellipse([cx - CLOCK_R, cy - CLOCK_R, cx + CLOCK_R, cy + CLOCK_R], fill=(250, 244, 236), outline=DARK, width=4)
+    import math
+    for k in range(12):
+        a = k * math.pi / 6
+        r1 = CLOCK_R - (10 if k % 3 == 0 else 7)
+        d.line([(cx + r1 * math.sin(a), cy - r1 * math.cos(a)),
+                (cx + (CLOCK_R - 5) * math.sin(a), cy - (CLOCK_R - 5) * math.cos(a))], fill=DARK, width=2)
+    return im
+
+
+SMALL_HANDS = (  # (value id, length, tail, width, colour, tip colour)
+    (0x0a, 16, 3, 4, DARK, None),
+    (0x0e, 26, 4, 3, DARK, None),
+    (0x12, 30, 6, 2, ORANGE, None),
+)
+
+
 def hand_image(length: int, tail: int, width: int, color, tip=None) -> Image.Image:
     """A watch hand pointing up; the pivot sits [tail] px above the bottom edge."""
     w = width + 8
@@ -203,9 +240,10 @@ HANDS = (  # (value id, length, tail, width, colour, tip colour)
 )
 
 
-def hand_widget(res: int, value_id: int, img: Image.Image, tail: int) -> W.Node:
+def hand_widget(res: int, value_id: int, img: Image.Image, tail: int, centre=None) -> W.Node:
     px, py = img.width // 2, img.height - tail
-    x, y = S // 2 - px, S // 2 - py
+    cx, cy = centre or (S // 2, S // 2)
+    x, y = cx - px, cy - py
     meta = bytes(9) + bytes([value_id, 0]) + (60).to_bytes(3, "little")
     ref = bytes([0x61]) + struct.pack("<HI", 1, 0) + bytes(2)
     st = W.Node(0x01, struct.pack("<hh", x, y) + meta + ref, ref=(18, 0x61, [res]))
@@ -298,7 +336,16 @@ def build(template: bytes):
     box = (50, 200, 240, 392)
     ticks = [add(day_frame(sec % TYPING_FRAMES).crop(box)) for sec in range(60)]
     tick = image_widget(box[0], box[1], bytes(9) + bytes([0x13, 0]) + (60).to_bytes(3, "little"), ticks)
-    if os.environ.get("BARE"):
+    if os.environ.get("HOLD"):
+        # Bot holds a small clock; its hands are the same rotating widgets as the big ones.
+        held = add_jpeg(hold_frame())
+        hands = []
+        for vid, length, tail, width, col, tip in SMALL_HANDS:
+            img = hand_image(length, tail, width, col, tip)
+            hands.append(hand_widget(add(img), vid, img, tail, CLOCK_C))
+        anims = [anim_widget(0, 1, S, S - 2, [held], TYPING_MS)]
+        main.children = kids[:2] + anims + kids[3:] + hands
+    elif os.environ.get("BARE"):
         # Test layout copied from Prismatic Time: the animation is the first layer, no condition,
         # no background picture under it, placed at y=1 with h=464 exactly as Nothing does.
         anims = [anim_widget(0, 1, S, S - 2, typing, TYPING_MS)]
