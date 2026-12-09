@@ -110,6 +110,14 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun syncNow() = run("Sync") { sync.connect(download = true) { status = it } }
     fun checkWatch() = run("Check") { sync.connect(download = false) { status = it } }
+    /** Read-only watch report saved to Downloads (for sharing with the developer). */
+    fun createReport() = run("Watch report") {
+        val text = io.github.daneshselwal.cmfcompanion.sync.WatchReport(getApplication(), dao).build { status = it }
+        val name = io.github.daneshselwal.cmfcompanion.sync.WatchReport.saveToDownloads(getApplication(), text)
+        resultMessage = "Report saved to Downloads: $name"
+        AppLog.add("watch report saved: $name (${text.length} chars)")
+        null
+    }
     fun findWatch() = run("Find watch") { WatchLink.findWatch(); null }
     fun resendSettings() = run("Settings") { WatchLink.use { WatchLink.pushSettings(it, force = true) }; null }
 

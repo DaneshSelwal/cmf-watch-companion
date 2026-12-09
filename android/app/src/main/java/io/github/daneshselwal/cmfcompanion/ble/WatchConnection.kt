@@ -82,6 +82,9 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     /** Messages the watch sends on its own (find phone, music buttons) go here, not into the queue. */
     var onEvent: ((Message) -> Unit)? = null
 
+    /** Sees every decoded message (channel name, message) before routing. Used by the watch report. */
+    var onAnyMessage: ((String, Message) -> Unit)? = null
+
     /** Battery pushes from the watch. */
     var onBattery: ((BatteryInfo) -> Unit)? = null
 
@@ -130,6 +133,7 @@ class WatchConnection(private val context: Context, private val log: (String) ->
                 else -> return
             }
             decoder.feed(value).forEach { m ->
+                onAnyMessage?.invoke(if (c.uuid == Uuids.CMD_READ) "cmd" else "data", m)
                 // The watch pushes BATTERY (level, charging) on its own; keep the latest, don't queue it.
                 when (m.cmd) {
                     Cmd.BATTERY -> BatteryInfo.parse(m.payload)?.let { b ->
@@ -433,6 +437,49 @@ class WatchConnection(private val context: Context, private val log: (String) ->
         val c = characteristic(Uuids.BATTERY_SERVICE, Uuids.BATTERY_LEVEL)
         val v = op { gatt!!.readCharacteristic(c) } as ByteArray
         return v[0].toInt() and 0xFF
+    }
+
+    /** Services and characteristics with their properties (no values). For the watch report. */
+    fun gattMap(): String {
+        val g = gatt ?: return "(not connected)"
+        val sb = StringBuilder()
+        for (svc in g.services) {
+            sb.append("service ").append(svc.uuid).append('\n')
+            for (c in svc.characteristics) {
+                val p = c.properties
+                val props = listOfNotNull(
+                    "read".takeIf { p and BluetoothGattCharacteristic.PROPERTY_READ != 0 },
+                    "write".takeIf { p and BluetoothGattCharacteristic.PROPERTY_WRITE != 0 },
+                    "write-no-resp".takeIf { p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 },
+                    "notify".takeIf { p and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 },
+                    "indicate".takeIf { p and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 },
+                )
+                sb.append("  char ").append(c.uuid).append("  [").append(props.joinToString(",")).append("]\n")
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Reads a characteristic, only from the standard Generic Access (1800) and Device Information
+     * (180A) services, which hold public names and version strings. Never the pairing service.
+     */
+    suspend fun readStandard(service: UUID, char: UUID): ByteArray? {
+        val ok = service.toString().startsWith("00001800-") || service.toString().startsWith("0000180a-")
+        if (!ok) return null
+        val c = gatt?.getService(service)?.getCharacteristic(char) ?: return null
+        if (c.properties and BluetoothGattCharacteristic.PROPERTY_READ == 0) return null
+        return withTimeoutOrNull(5_000) { op { gatt!!.readCharacteristic(c) } as? ByteArray }
+    }
+
+    /** Sends a read-only query and collects everything that arrives for [waitMs]. */
+    suspend fun probe(cmd: Cmd, payload: ByteArray, waitMs: Long = 2_500): List<Message> {
+        require(cmd !in Cmd.BLOCKED)
+        drain()
+        send(cmd, payload)
+        val out = mutableListOf<Message>()
+        withTimeoutOrNull(waitMs) { while (true) out += incoming.receive() }
+        return out
     }
 
     fun close() {

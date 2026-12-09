@@ -146,7 +146,9 @@ private fun DeviceCard(vm: WatchViewModel, onSync: () -> Unit) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(enabled = !vm.busy, onClick = { vm.findWatch() }) { Text("Find watch") }
+            OutlinedButton(enabled = !vm.busy, onClick = { vm.createReport() }) { Text("Watch report") }
         }
+        Text("Watch report reads everything the watch exposes (about 1 minute) and saves it to Downloads. It changes nothing on the watch.", color = Palette.Dim, fontSize = 12.sp)
         Toggle("Stay connected", "Needed for notifications, music and find phone (like Nothing X)", vm.settings.keepConnected) { vm.setKeepConnected(it) }
     }
 }

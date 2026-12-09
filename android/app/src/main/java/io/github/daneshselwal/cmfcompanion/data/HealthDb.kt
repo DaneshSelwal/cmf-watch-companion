@@ -65,6 +65,10 @@ data class SyncLogRow(
     val note: String,
 )
 
+data class TableStat(val n: Int, val first: Long?, val last: Long?)
+data class KindCount(val kind: String, val n: Int)
+data class StageStat(val stage: Int, val n: Int, val total: Long)
+
 data class DaySummary(val steps: Int?, val calories: Int?, val distance: Int?)
 data class HrStats(val minBpm: Int?, val maxBpm: Int?, val avgBpm: Double?, val samples: Int)
 
@@ -153,6 +157,22 @@ abstract class HealthDao {
 
     @Query("SELECT * FROM sync_log ORDER BY id DESC LIMIT 20")
     abstract fun syncHistory(): Flow<List<SyncLogRow>>
+
+    // ---- Watch report (read-only statistics) ----
+    @Query("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM activity") abstract suspend fun statActivity(): TableStat
+    @Query("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM heart_rate") abstract suspend fun statHeart(): TableStat
+    @Query("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM resting_hr") abstract suspend fun statResting(): TableStat
+    @Query("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM stress") abstract suspend fun statStress(): TableStat
+    @Query("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM spo2") abstract suspend fun statSpo2(): TableStat
+    @Query("SELECT COUNT(*) AS n, MIN(start) AS first, MAX(start) AS last FROM sleep_session") abstract suspend fun statSleep(): TableStat
+    @Query("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM gps") abstract suspend fun statGps(): TableStat
+    @Query("SELECT kind, COUNT(*) AS n FROM heart_rate GROUP BY kind") abstract suspend fun heartKinds(): List<KindCount>
+    @Query("SELECT type AS kind, COUNT(*) AS n FROM raw_record GROUP BY type") abstract suspend fun rawKinds(): List<KindCount>
+    @Query("SELECT * FROM raw_record WHERE type = :type ORDER BY id DESC LIMIT :n") abstract suspend fun rawOfType(type: String, n: Int): List<RawRow>
+    @Query("SELECT stage, COUNT(*) AS n, SUM(duration) AS total FROM sleep_stage GROUP BY stage") abstract suspend fun stageStats(): List<StageStat>
+    @Query("SELECT * FROM sleep_session ORDER BY start DESC LIMIT :n") abstract suspend fun sleepRecent(n: Int): List<SleepSessionRow>
+    @Query("SELECT * FROM activity ORDER BY ts DESC LIMIT :n") abstract suspend fun activityRecent(n: Int): List<ActivityRow>
+    @Query("SELECT unknownHex AS kind, COUNT(*) AS n FROM activity GROUP BY unknownHex ORDER BY n DESC LIMIT 30") abstract suspend fun activityUnknown(): List<KindCount>
 
     @Transaction
     open suspend fun store(records: List<Record>, now: Long) {
