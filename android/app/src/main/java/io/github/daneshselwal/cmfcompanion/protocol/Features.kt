@@ -189,7 +189,19 @@ object Features {
 
     // ---------- watch-face files ----------
 
-    data class WatchfaceFile(val name: String, val size: Int)
+    data class WatchfaceFile(val name: String, val size: Int) {
+        val id: Int get() = dialId(name)
+    }
+
+    /** Watch-face id from its name (FNV-1a over UTF-16 units, as FMC / cmf-watch-utils): 10000..0x7FFFFFFE. */
+    fun dialId(seed: String): Int {
+        var h = 0x811C9DC5L
+        for (ch in seed) {
+            h = h xor ch.code.toLong()
+            h = (h * 0x01000193L) and 0xFFFFFFFFL
+        }
+        return (10000L + h % (0x7FFFFFFFL - 10000L)).toInt()
+    }
 
     /** Raw CRC32 (reflected 0xEDB88320, init 0, no final XOR), as the watch-face header uses. */
     fun crc32Raw(data: ByteArray, offset: Int, length: Int): Long {
@@ -212,7 +224,7 @@ object Features {
         if (f[4] != 1.toByte() || f[5] != 0.toByte() || f[6] != 0.toByte() || (f[7] != 0.toByte() && f[7] != 2.toByte())) return null
         val footer = f.size - h
         for (i in 0 until h) if (f[i] != f[footer + i]) return null
-        val nameEnd = (8 until h).firstOrNull { f[it] == 0.toByte() } ?: h
+        val nameEnd = (8 until 0x17).firstOrNull { f[it] == 0.toByte() } ?: 0x17
         val name = String(f, 8, nameEnd - 8, Charsets.UTF_8)
         if (name.isEmpty()) return null
         val hb = ByteBuffer.wrap(f, 0, h).order(ByteOrder.LITTLE_ENDIAN)

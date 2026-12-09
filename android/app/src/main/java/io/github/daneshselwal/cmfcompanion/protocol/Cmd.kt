@@ -46,6 +46,9 @@ enum class Cmd(val cmd1: Int, val cmd2: Int) {
     DATA_TRANSFER_WATCHFACE_INIT_1_REPLY(0xffff, 0x0052),
     DATA_TRANSFER_WATCHFACE_INIT_2_REPLY(0xffff, 0xa063),
     DATA_TRANSFER_WATCHFACE_INIT_2_REQUEST(0xffff, 0x9063),
+    /** Watch Pro 2 form (cmf-watch-utils, verified on hardware): [03, old id LE, new id LE, size LE]. */
+    WATCHFACE_INSTALL_REQUEST(0xffff, 0x9075),
+    WATCHFACE_INSTALL_REPLY(0xffff, 0xa075),
     DO_NOT_DISTURB(0x0099, 0x0001),
     FACTORY_RESET(0x009a, 0x0001),
     FIND_PHONE(0x005b, 0x0001),

@@ -105,3 +105,12 @@ class FeaturesTest {
         assertNotNull(Features.notification(255, 0, "", ""))
     }
 }
+
+class WatchfaceIdTest {
+    @Test fun dialIdMatchesPythonTool() {
+        // values printed by tools/make_watchfaces.py (cmfwatch.watchface.dial_id)
+        assertEquals(450857388, Features.dialId("Ember Pixel"))
+        assertEquals(359515389, Features.dialId("Arctic"))
+        assertEquals(1920449021, Features.dialId("Neon Seg"))
+    }
+}

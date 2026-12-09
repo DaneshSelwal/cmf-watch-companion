@@ -228,9 +228,9 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     }
 
     /** Send on the data characteristic (watch-face transfer). */
-    suspend fun sendData(cmd: Cmd, payload: ByteArray = ByteArray(0)) {
+    suspend fun sendData(cmd: Cmd, payload: ByteArray = ByteArray(0), mtuCap: Int = 512) {
         val c = characteristic(Uuids.DATA_SERVICE, Uuids.DATA_WRITE)
-        for (frame in Frame.encode(cmd, payload, key, mtu)) {
+        for (frame in Frame.encode(cmd, payload, key, minOf(mtu, mtuCap))) {
             op { gatt!!.writeCharacteristic(c, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS }
         }
     }
@@ -241,21 +241,25 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     }
 
     /**
-     * Upload a watch face (Gadgetbridge's CmfDataUploader flow, data channel only):
-     * INIT_1(a5) → reply 01 → INIT_2(a5, size, id) → reply 01 → the watch asks for chunks
-     * (offset u32, length u32, progress u8) until FINISH_ACK_1 → we answer FINISH_ACK_2(a5).
+     * Install (or with newId = 0, delete) a watch face, Watch Pro 2 flow as verified on hardware by
+     * cmf-watch-utils: INIT_1(a5) → 01, INSTALL(03, oldId, newId, size; little-endian) → 01, then the
+     * watch pulls chunks (offset u32 BE, length u32 BE, progress u8) until FINISH_ACK_1, answered
+     * with FINISH_ACK_2(a5). Returns the finish code: 1 = installed and shown, 0x0A = stored but not
+     * activated (all slots full, or that name/id is already on the watch).
      */
-    suspend fun uploadWatchface(file: ByteArray, progress: (Int) -> Unit) {
+    suspend fun installWatchface(file: ByteArray, newId: Int, oldId: Int = 0, progress: (Int) -> Unit): Int {
+        require(newId >= 0) { "watch-face id must be below 0x80000000" }
         drain()
         sendData(Cmd.DATA_TRANSFER_WATCHFACE_INIT_1_REQUEST, byteArrayOf(Auth.A5))
-        val r1 = waitFor(Cmd.DATA_TRANSFER_WATCHFACE_INIT_1_REPLY)
-        if (r1.payload.firstOrNull() != 0x01.toByte()) error("watch refused the watch face (init 1)")
-        val id = java.security.SecureRandom().nextInt()
-        val init2 = java.nio.ByteBuffer.allocate(9).put(Auth.A5).putInt(file.size).putInt(id).array()
-        sendData(Cmd.DATA_TRANSFER_WATCHFACE_INIT_2_REQUEST, init2)
-        val r2 = waitFor(Cmd.DATA_TRANSFER_WATCHFACE_INIT_2_REPLY)
-        if (r2.payload.firstOrNull() != 0x01.toByte()) error("watch refused the watch face (init 2)")
-        log("watch face transfer started (${file.size} bytes)")
+        val r1 = waitFor(Cmd.DATA_TRANSFER_WATCHFACE_INIT_1_REPLY, timeoutMs = 30_000)
+        if (r1.payload.firstOrNull() != 0x01.toByte()) error("watch refused the watch face (init 1: ${r1.payload.joinToString("") { "%02x".format(it) }})")
+        val init2 = java.nio.ByteBuffer.allocate(13).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put(3).putInt(oldId).putInt(newId).putInt(file.size).array()
+        sendData(Cmd.WATCHFACE_INSTALL_REQUEST, init2)
+        val r2 = waitFor(Cmd.WATCHFACE_INSTALL_REPLY, timeoutMs = 30_000)
+        val c2 = r2.payload.firstOrNull()?.toInt()?.and(0xFF)
+        if (c2 != 1) error(if (c2 == 0x0A) "watch said no free slot (or unknown face)" else "watch refused the watch face (code $c2)")
+        log("watch face transfer started (${file.size} bytes, id $newId)")
         while (true) {
             val m = withTimeout(30_000) { incoming.receive() }
             when (m.cmd) {
@@ -265,15 +269,16 @@ class WatchConnection(private val context: Context, private val log: (String) ->
                     val length = b.int
                     val pct = if (b.hasRemaining()) b.get().toInt() and 0xFF else 0
                     if (offset < 0 || length <= 0 || offset + length > file.size) error("watch asked for bytes outside the file")
-                    sendData(Cmd.DATA_CHUNK_WRITE_WATCHFACE, file.copyOfRange(offset, offset + length))
+                    // Same frame size as the reference uploader (160-byte plaintext pieces).
+                    sendData(Cmd.DATA_CHUNK_WRITE_WATCHFACE, file.copyOfRange(offset, offset + length), mtuCap = 180)
                     progress(pct)
                 }
                 Cmd.DATA_TRANSFER_WATCHFACE_FINISH_ACK_1 -> {
                     sendData(Cmd.DATA_TRANSFER_WATCHFACE_FINISH_ACK_2, byteArrayOf(Auth.A5))
-                    if (m.payload.firstOrNull() != 0x01.toByte()) error("watch reported the watch face failed")
-                    progress(100)
-                    log("watch face installed")
-                    return
+                    val code = m.payload.firstOrNull()?.toInt()?.and(0xFF) ?: -1
+                    log("watch face finished, code $code")
+                    if (code == 1) progress(100)
+                    return code
                 }
                 Cmd.AUTH_FAILED -> throw Auth.AuthException("watch replied AUTH_FAILED during upload")
                 else -> log("(ignored ${m.name} during upload)")

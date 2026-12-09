@@ -280,9 +280,8 @@ private fun FacesPage(vm: WatchViewModel) {
     }
     Panel {
         Text(
-            "Install a CMF watch-face file (.bin) on the watch. The app checks the file's structure and checksums first, " +
-                "so firmware or other files are never sent. Watch faces you made or downloaded yourself work; " +
-                "Nothing's own faces can't be bundled in this app.",
+            "Install a CMF Watch Pro 2 watch-face file (.bin). The app checks the file's structure and checksums first, " +
+                "so firmware or other files are never sent.",
             color = Palette.Dim, fontSize = 13.sp,
         )
         Button(enabled = !vm.busy && vm.faceProgress == null, onClick = { error = null; pick.launch(arrayOf("*/*")) }) { Text("Choose watch-face file") }
@@ -293,6 +292,19 @@ private fun FacesPage(vm: WatchViewModel) {
         }
         error?.let { Text(it, color = Palette.Heart, fontSize = 13.sp) }
     }
+    val installed = vm.settings.installedFaces
+    if (installed.isNotEmpty()) {
+        Panel {
+            SectionTitle("Installed from this app")
+            installed.keys.sorted().forEach { name ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f))
+                    TextButton(enabled = !vm.busy, onClick = { vm.deleteWatchface(name) }) { Text("Delete") }
+                }
+            }
+            Text("The watch holds about 6 faces. Delete one here to free a slot.", color = Palette.Dim, fontSize = 12.sp)
+        }
+    }
     pending?.let { bytes ->
         val face = io.github.daneshselwal.cmfcompanion.protocol.Features.checkWatchface(bytes)
         AlertDialog(
@@ -300,7 +312,8 @@ private fun FacesPage(vm: WatchViewModel) {
             title = { Text(if (face != null) "Install \"${face.name}\"?" else "Not a watch face") },
             text = {
                 Text(
-                    if (face != null) "${bytes.size / 1024} KB. The watch stores it as a new face. This takes a minute or two; keep the watch next to the phone."
+                    if (face != null) "${bytes.size / 1024} KB. The watch stores it as a new face and switches to it. Takes a minute or two: keep the watch next to the phone and charged above 30%. " +
+                        "Community-made faces are not from Nothing; a broken one could stop the watch screen from loading."
                     else "This file failed the watch-face checks, so it will not be sent.",
                 )
             },

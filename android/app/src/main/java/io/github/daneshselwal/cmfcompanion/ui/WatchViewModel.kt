@@ -60,13 +60,16 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     val zone: ZoneId = ZoneId.systemDefault()
     fun dayStart(d: LocalDate): Long = d.atStartOfDay(zone).toEpochSecond()
 
+    private var resultMessage: String? = null
+
     private fun run(label: String, block: suspend () -> Int?) {
         if (busy) return
         busy = true
         viewModelScope.launch {
             try {
+                resultMessage = null
                 val n = block()
-                status = if (n == null) "$label done" else "$label done · $n new records"
+                status = resultMessage ?: if (n == null) "$label done" else "$label done · $n new records"
             } catch (e: Auth.AuthException) {
                 status = e.message ?: "Key rejected"
                 AppLog.add("error: ${e.message}")
@@ -95,19 +98,47 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
-    /** Validate and upload a watch-face file. Returns an error message for an invalid file. */
+    /** Validate and install a watch-face file. Returns an error message for an invalid file. */
     fun uploadWatchface(bytes: ByteArray): String? {
         val face = Features.checkWatchface(bytes) ?: return "This isn't a CMF watch-face file (checks failed), so nothing was sent."
         run("Watch face \"${face.name}\"") {
             faceProgress = 0
             try {
-                WatchLink.use { it.uploadWatchface(bytes) { p -> faceProgress = p } }
+                val dir = java.io.File(getApplication<Application>().filesDir, "faces").apply { mkdirs() }
+                WatchLink.use { c ->
+                    // The watch refuses a face with an id it already has: remove our old copy first.
+                    if (face.name in settings.installedFaces) {
+                        AppLog.add("removing the old \"${face.name}\" first")
+                        val old = java.io.File(dir, "${face.id}.bin").takeIf { it.exists() }?.readBytes() ?: bytes
+                        c.installWatchface(old, newId = 0, oldId = face.id) {}
+                        change(false) { installedFaces = installedFaces - face.name }
+                    }
+                    val code = c.installWatchface(bytes, newId = face.id) { p -> faceProgress = p }
+                    if (code != 1 && code != 0x0A) error("watch reported failure (code $code)")
+                    java.io.File(dir, "${face.id}.bin").writeBytes(bytes)
+                    change(false) { installedFaces = installedFaces + (face.name to face.id) }
+                    resultMessage = if (code == 1) "\"${face.name}\" installed and shown on the watch"
+                    else "\"${face.name}\" stored but not activated: the watch may be full (6 faces). Delete one and retry."
+                }
             } finally {
                 faceProgress = null
             }
             null
         }
         return null
+    }
+
+    fun deleteWatchface(name: String) {
+        val id = settings.installedFaces[name] ?: return
+        run("Delete \"$name\"") {
+            val f = java.io.File(getApplication<Application>().filesDir, "faces/$id.bin")
+            val bytes = if (f.exists()) f.readBytes() else error("the original file is gone; can't delete from the app")
+            val code = WatchLink.use { it.installWatchface(bytes, newId = 0, oldId = id) {} }
+            if (code != 1) error("watch said code $code")
+            f.delete()
+            change(false) { installedFaces = installedFaces - name }
+            null
+        }
     }
 
     fun forgetWatch() {

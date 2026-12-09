@@ -85,6 +85,18 @@ class WatchSettings(context: Context) {
             v.forEach { a.put(JSONObject().put("n", it.name).put("p", it.number)) }
             p.edit().putString("contacts", a.toString()).putBoolean("contactsDirty", true).apply()
         }
+    /** Watch faces we installed: name → id (the watch doesn't list side-loaded faces). */
+    var installedFaces: Map<String, Int>
+        get() = runCatching {
+            val o = JSONObject(p.getString("faces", "{}"))
+            o.keys().asSequence().associateWith { o.getInt(it) }
+        }.getOrDefault(emptyMap())
+        set(v) {
+            val o = JSONObject()
+            v.forEach { (k, id) -> o.put(k, id) }
+            p.edit().putString("faces", o.toString()).apply()
+        }
+
     var contactsDirty: Boolean
         get() = p.getBoolean("contactsDirty", false)
         set(v) { p.edit().putBoolean("contactsDirty", v).apply() }

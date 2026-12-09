@@ -1,0 +1,424 @@
+"""Make our own CMF Watch Pro 2 watch faces.
+
+Takes a digital watch face that is known to load on the watch (the layout:
+time, date, weather, three stat rows, always-on screen) and redraws its
+pictures in our own designs: digits, labels, backgrounds and previews are drawn
+here from scratch; the small weather / stat icons are recoloured.
+
+    python tools/make_watchfaces.py TEMPLATE.bin OUT_DIR
+
+The template is not part of this repo (it's Nothing's file); neither are the
+outputs, which keep its layout. Needs Pillow and lz4.
+"""
+from __future__ import annotations
+
+import math
+import os
+import sys
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+import importlib.util  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location(
+    "watchface", os.path.join(os.path.dirname(__file__), "..", "src", "cmfwatch", "watchface.py"))
+W = importlib.util.module_from_spec(_spec)
+sys.modules["watchface"] = W
+_spec.loader.exec_module(W)
+
+# ---------------------------------------------------------------- glyphs
+
+# Our own 5x7 pixel font (rows top to bottom, '#' = lit).
+PIX = {
+    "0": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "2": [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+    "3": ["####.", "....#", "....#", ".###.", "....#", "....#", "####."],
+    "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+    "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+    "6": ["..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."],
+    "7": ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+    "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+    "9": [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."],
+    ":": [".....", "..#..", "..#..", ".....", "..#..", "..#..", "....."],
+    ",": [".....", ".....", ".....", ".....", "..#..", "..#..", ".#..."],
+    ".": [".....", ".....", ".....", ".....", ".....", "..#..", "..#.."],
+    "-": [".....", ".....", ".....", "#####", ".....", ".....", "....."],
+    "%": ["##...", "##..#", "...#.", "..#..", ".#...", "#..##", "...##"],
+    "°": [".##..", "#..#.", ".##..", ".....", ".....", ".....", "....."],
+    "A": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "B": ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
+    "C": [".###.", "#...#", "#....", "#....", "#....", "#...#", ".###."],
+    "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+    "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+    "F": ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+    "H": ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "I": [".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "K": ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+    "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+    "M": ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+    "N": ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
+    "O": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "P": ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+    "Q": [".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
+    "R": ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+    "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+    "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+    "U": ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "W": ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"],
+    "Y": ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+}
+
+# 7-segment: which segments each digit lights (a top, b upper-right, c lower-right, d bottom, e lower-left, f upper-left, g middle)
+SEG = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd",
+       "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg", "-": "g"}
+
+
+def rgba(hexcol: str, a: int = 255):
+    h = hexcol.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), a)
+
+
+def pixel_text(text: str, w: int, h: int, color, align="center", gap_frac=0.18, round_dots=False):
+    """Draw text in our pixel font, scaled to fit a w x h box (7 rows tall)."""
+    cols = sum(5 for _ in text) + (len(text) - 1)
+    cell = min(h / 7.0, w / max(cols, 1))
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    tw = cols * cell
+    x0 = {"center": (w - tw) / 2, "left": 0, "right": w - tw}[align]
+    y0 = (h - 7 * cell) / 2
+    g = max(1.0, cell * gap_frac)
+    for k, ch in enumerate(text):
+        rows = PIX.get(ch, PIX["-"])
+        for r, row in enumerate(rows):
+            for c, v in enumerate(row):
+                if v == "#":
+                    x = x0 + (k * 6 + c) * cell
+                    y = y0 + r * cell
+                    box = [x + g / 2, y + g / 2, x + cell - g / 2, y + cell - g / 2]
+                    if round_dots:
+                        d.ellipse(box, fill=color)
+                    else:
+                        d.rectangle(box, fill=color)
+    return img
+
+
+def seg_digit(ch: str, w: int, h: int, color, ghost=None):
+    """A 7-segment digit with bevelled segments."""
+    s = 4  # supersample
+    W_, H_ = w * s, h * s
+    img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    t = W_ * 0.17           # segment thickness
+    m = W_ * 0.08           # margin
+    L, R, T, B = m, W_ - m, m, H_ - m
+    M = H_ / 2
+
+    def hseg(y):
+        return [(L + t * 0.6, y), (L + t * 1.1, y - t / 2), (R - t * 1.1, y - t / 2), (R - t * 0.6, y),
+                (R - t * 1.1, y + t / 2), (L + t * 1.1, y + t / 2)]
+
+    def vseg(x, y1, y2):
+        return [(x, y1 + t * 0.6), (x + t / 2, y1 + t * 1.1), (x + t / 2, y2 - t * 1.1), (x, y2 - t * 0.6),
+                (x - t / 2, y2 - t * 1.1), (x - t / 2, y1 + t * 1.1)]
+
+    segs = {
+        "a": hseg(T + t / 2), "g": hseg(M), "d": hseg(B - t / 2),
+        "f": vseg(L + t / 2, T, M), "b": vseg(R - t / 2, T, M),
+        "e": vseg(L + t / 2, M, B), "c": vseg(R - t / 2, M, B),
+    }
+    lit = SEG.get(ch, "")
+    for name, poly in segs.items():
+        if name in lit:
+            d.polygon(poly, fill=color)
+        elif ghost:
+            d.polygon(poly, fill=ghost)
+    return img.resize((w, h), Image.LANCZOS)
+
+
+FONTS = {
+    "din": "/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf",
+    "din_alt": "/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf",
+    "futura": ("/System/Library/Fonts/Supplemental/Futura.ttc", 4),  # Condensed ExtraBold
+    "avenir": ("/System/Library/Fonts/Avenir Next Condensed.ttc", 8),
+}
+
+
+def font(name: str, size: int):
+    f = FONTS[name]
+    if isinstance(f, tuple):
+        return ImageFont.truetype(f[0], size, index=f[1])
+    return ImageFont.truetype(f, size)
+
+
+def font_text(text: str, w: int, h: int, color, face="din", align="center", fill_h=0.92, ref="0"):
+    """Text in a TrueType font, as large as fits the box. Size and baseline come from [ref], so
+    punctuation ('.', ',', '-', '°') sits where it would next to a digit instead of being blown up."""
+    s = 4
+    size = int(h * s * 1.4)
+    sample = ref if len(text) == 1 else text
+    while size > 4:
+        f = font(face, size)
+        x0, y0, x1, y1 = f.getbbox(sample)
+        tx0, _, tx1, _ = f.getbbox(text)
+        if max(x1 - x0, tx1 - tx0) <= w * s and (y1 - y0) <= h * s * fill_h:
+            break
+        size -= 2
+    img = Image.new("RGBA", (w * s, h * s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    _, ry0, _, ry1 = f.getbbox(sample)
+    x0, _, x1, _ = f.getbbox(text)
+    tw = x1 - x0
+    x = {"center": (w * s - tw) / 2, "left": 0, "right": w * s - tw}[align] - x0
+    d.text((x, (h * s - (ry1 - ry0)) / 2 - ry0), text, font=f, fill=color)
+    return img.resize((w, h), Image.LANCZOS)
+
+
+def tint(img: Image.Image, color) -> Image.Image:
+    """Keep the shape (alpha), replace the colour."""
+    a = img.convert("RGBA").split()[3]
+    out = Image.new("RGBA", img.size, color[:3] + (255,))
+    out.putalpha(a)
+    return out
+
+
+# ---------------------------------------------------------------- backgrounds
+
+S = 466
+C = S / 2
+
+
+def bg_ember(theme):
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 255))
+    d = ImageDraw.Draw(im)
+    acc = theme["accent"]
+    for y in range(9, S, 16):
+        for x in range(9, S, 16):
+            if math.hypot(x - C, y - C) < 226:
+                d.ellipse([x - 1.2, y - 1.2, x + 1.2, y + 1.2], fill=(34, 34, 34, 255))
+    # accent arc on the left, away from the stats
+    d.arc([14, 14, S - 14, S - 14], 128, 232, fill=acc, width=5)
+    for k in range(13):
+        a = math.radians(128 + k * 8.666)
+        r1, r2 = 200, 214
+        d.line([(C + r1 * math.cos(a), C + r1 * math.sin(a)), (C + r2 * math.cos(a), C + r2 * math.sin(a))],
+               fill=(90, 90, 90, 255), width=2)
+    return im
+
+
+def bg_arctic(theme):
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 255))
+    px = im.load()
+    for y in range(S):
+        for x in range(S):
+            r = math.hypot(x - C * 0.75, y - C * 0.55) / 330
+            k = max(0.0, 1 - r) ** 1.8
+            px[x, y] = (int(6 + 14 * k), int(14 + 40 * k), int(24 + 70 * k), 255)
+    d = ImageDraw.Draw(im)
+    acc = theme["accent"]
+    d.ellipse([10, 10, S - 10, S - 10], outline=(40, 70, 95, 255), width=2)
+    for i in range(60):
+        a = math.radians(i * 6 - 90)
+        r1 = 214 if i % 5 else 202
+        col = acc if i % 15 == 0 else (70, 110, 140, 255)
+        d.line([(C + r1 * math.cos(a), C + r1 * math.sin(a)), (C + 222 * math.cos(a), C + 222 * math.sin(a))],
+               fill=col, width=3 if i % 5 == 0 else 1)
+    return im
+
+
+def bg_neon(theme):
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 255))
+    d = ImageDraw.Draw(im)
+    for y in range(0, S, 6):
+        d.line([(0, y), (S, y)], fill=(10, 14, 8, 255), width=1)
+    acc = theme["accent"]
+    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    g = ImageDraw.Draw(glow)
+    g.arc([18, 18, S - 18, S - 18], 150, 210, fill=acc, width=6)
+    g.arc([18, 18, S - 18, S - 18], -30, 30, fill=acc, width=6)
+    glow = Image.alpha_composite(glow.filter(ImageFilter.GaussianBlur(6)), glow)
+    im.alpha_composite(glow)
+    return im
+
+
+def bg_sunset(theme):
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 255))
+    px = im.load()
+    stops = [(0.0, (0, 0, 0)), (0.55, (8, 4, 20)), (0.78, (60, 16, 70)), (0.92, (150, 40, 80)), (1.0, (230, 110, 50))]
+    for y in range(S):
+        t = y / (S - 1)
+        for i in range(len(stops) - 1):
+            if stops[i][0] <= t <= stops[i + 1][0]:
+                a, b = stops[i], stops[i + 1]
+                k = (t - a[0]) / (b[0] - a[0])
+                col = tuple(int(a[1][j] + (b[1][j] - a[1][j]) * k) for j in range(3))
+                break
+        for x in range(S):
+            px[x, y] = col + (255,)
+    d = ImageDraw.Draw(im)
+    # sun disc low on the left, mountains along the bottom
+    d.ellipse([60, 330, 150, 420], fill=(255, 170, 70, 255))
+    d.polygon([(0, 466), (0, 400), (70, 372), (130, 404), (200, 360), (290, 410), (360, 380), (466, 420), (466, 466)],
+              fill=(18, 6, 26, 255))
+    return im
+
+
+THEMES = [
+    {"name": "Ember Pixel", "accent": rgba("#FF5A1F"), "text": rgba("#FFFFFF"), "dim": rgba("#7A3A22"),
+     "digits": "pixel", "bg": bg_ember},
+    {"name": "Arctic", "accent": rgba("#6FD3FF"), "text": rgba("#EAF6FF"), "dim": rgba("#3D6378"),
+     "digits": "font:din", "bg": bg_arctic},
+    {"name": "Neon Seg", "accent": rgba("#B6FF3B"), "text": rgba("#E8FFD0"), "dim": rgba("#3E5A1A"),
+     "digits": "seg", "bg": bg_neon},
+    {"name": "Sunset", "accent": rgba("#FFB347"), "text": rgba("#FFFFFF"), "dim": rgba("#6E4A2A"),
+     "digits": "font:futura", "bg": bg_sunset},
+]
+
+# ---------------------------------------------------------------- template slots
+
+DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]
+UNITS = {70: ".", 71: "KM", 72: "MI", 73: "STEPS", 74: "-", 75: "BPM", 76: "KCAL", 77: "%", 78: "BATT", 79: "STAND", 80: "AQI"}
+SMALL_DIGITS = list("0123456789") + [","]      # 2..12 and 90..99 (no comma)
+WEATHER_DIGITS = ["-"] + list("0123456789") + ["°"]  # 31..42
+
+
+def digit(theme, ch, w, h, color, big=False):
+    st = theme["digits"]
+    if st == "pixel":
+        return pixel_text(ch, w, h, color)
+    if st == "seg" and ch in SEG:
+        ghost = tuple(int(c * 0.12) for c in color[:3]) + (255,) if big else None
+        return seg_digit(ch, w, h, color, ghost)
+    if st == "seg":
+        return pixel_text(ch, w, h, color, round_dots=True)
+    face = st.split(":")[1]
+    return font_text(ch, w, h, color, face=face)
+
+
+def label(theme, text, w, h, color, align="left"):
+    if theme["digits"] in ("pixel", "seg"):
+        return pixel_text(text, w, h, color, align=align, round_dots=theme["digits"] == "seg")
+    return font_text(text, w, h, color, face=theme["digits"].split(":")[1], align=align, fill_h=0.8)
+
+
+def make_face(template: bytes, theme) -> tuple[bytes, Image.Image]:
+    wf = W.parse(template)
+    R = wf.resources
+    acc, txt, dim = theme["accent"], theme["text"], theme["dim"]
+
+    def put(i, img):
+        wf.set_image(i, img)
+
+    bg = theme["bg"](theme)
+    put(1, bg)
+    for k, ch in enumerate(SMALL_DIGITS):                      # small digits (date, stats)
+        put(2 + k, digit(theme, ch, R[2 + k].w, R[2 + k].h, txt))
+    for k, day in enumerate(DAYS):                             # weekdays
+        put(13 + k, label(theme, day, R[13 + k].w, R[13 + k].h, acc))
+    for k in range(10):                                        # big time digits
+        put(20 + k, digit(theme, str(k), R[20 + k].w, R[20 + k].h, acc, big=True))
+    put(30, digit(theme, ":", R[30].w, R[30].h, acc))
+    for k, ch in enumerate(WEATHER_DIGITS):                    # weather temperature
+        put(31 + k, digit(theme, ch, R[31 + k].w, R[31 + k].h, txt))
+    for i in range(43, 70):                                    # weather icons: recolour
+        put(i, tint(R[i].image(), acc))
+    for i, text in UNITS.items():                              # units
+        put(i, label(theme, text, R[i].w, R[i].h, dim if text not in (".", "-", ",") else txt))
+    put(81, tint(R[81].image(), acc))                         # complication highlight
+    for i in range(82, 89):                                    # stat icons: recolour
+        put(i, tint(R[i].image(), txt))
+    # always-on: dimmer copies
+    aod = tuple(int(c * 0.55) for c in txt[:3]) + (255,)
+    aod_acc = tuple(int(c * 0.6) for c in acc[:3]) + (255,)
+    for k in range(10):
+        put(90 + k, digit(theme, str(k), R[90 + k].w, R[90 + k].h, aod))
+    for k, day in enumerate(DAYS):
+        put(100 + k, label(theme, day, R[100 + k].w, R[100 + k].h, aod))
+    for k in range(10):
+        put(107 + k, digit(theme, str(k), R[107 + k].w, R[107 + k].h, aod_acc, big=False))
+    put(117, digit(theme, ":", R[117].w, R[117].h, aod_acc))
+
+    preview = render_preview(wf, theme, bg)
+    put(0, preview.resize((R[0].w, R[0].h), Image.LANCZOS))
+    put(89, render_preview(wf, theme, bg, aod_mode=True).resize((R[89].w, R[89].h), Image.LANCZOS))
+    wf.set_name(theme["name"])
+    return wf.build(), preview
+
+
+def render_preview(wf, theme, bg, aod_mode=False):
+    """Approximate the watch's rendering of the layout (for the picker thumbnail and for checking)."""
+    R = wf.resources
+    im = bg.copy()
+    if aod_mode:
+        im = Image.blend(Image.new("RGBA", im.size, (0, 0, 0, 255)), im, 0.35)
+    off = 90 if aod_mode else 2
+    big = 107 if aod_mode else 20
+    colon = 117 if aod_mode else 30
+    days = 100 if aod_mode else 13
+
+    def img(i):
+        return wf.resources[i].image()
+
+    # time, centred in its frame (56,119,348/226,80)
+    parts = [big + 1, big + 0, colon, big + 0, big + 8] if aod_mode else [big + 1, big + 0, colon, big + 0, big + 8, colon, big + 3, big + 0]
+    gaps = [0, 0, 0, 10, 0, 0, 10, 0] if not aod_mode else [0, 0, 0, 10, 0]
+    fw = 226 if aod_mode else 348
+    total = sum(R[p].w for p in parts) + sum(gaps)
+    x = 56 + (fw - total) // 2
+    for p, g in zip(parts, gaps):
+        x += g
+        im.alpha_composite(img(p), (x, 119))
+        x += R[p].w
+    # date "09" right-aligned to 338, weekday at 346
+    im.alpha_composite(img(off + 0), (298, 76))
+    im.alpha_composite(img(off + 9), (318, 76))
+    im.alpha_composite(img(days + 2), (346, 79))
+    if not aod_mode:
+        rows = [("3.6", 71), ("6,240", 73), ("68", 75)]
+        for k, (val, unit) in enumerate(rows):
+            glyphs = [{"," : 12, ".": 70}.get(c, 2 + int(c) if c.isdigit() else 70) for c in val]
+            w_ = sum(R[g].w for g in glyphs) + 8 + R[unit].w
+            x = 406 - w_
+            y = 228 + 40 * k
+            for g in glyphs:
+                im.alpha_composite(img(g), (x, y)); x += R[g].w
+            im.alpha_composite(img(unit), (x + 8, y))
+        # weather: icon + 25°
+        x = 409 - (40 + 8 + 22 * 3)
+        im.alpha_composite(img(44), (x, 356)); x += 48
+        for g in (34, 37, 42):
+            im.alpha_composite(img(g), (x, 356)); x += 22
+    mask = Image.new("L", im.size, 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, S - 1, S - 1], fill=255)
+    out = Image.new("RGBA", im.size, (0, 0, 0, 255))
+    out.paste(im, (0, 0), mask)
+    return out
+
+
+def main():
+    template = open(sys.argv[1], "rb").read()
+    out = sys.argv[2]
+    os.makedirs(out, exist_ok=True)
+    W.parse(template)
+    previews = []
+    for theme in THEMES:
+        blob, preview = make_face(template, theme)
+        fn = theme["name"].replace(" ", "") + ".bin"
+        open(os.path.join(out, fn), "wb").write(blob)
+        preview.save(os.path.join(out, fn[:-4] + ".png"))
+        w2 = W.parse(blob)
+        # every picture must decode to its exact size (a bad block shows a black face)
+        for r in w2.resources:
+            W.lz4_decompress(r.data, W.raw_size(r.cf, r.w, r.h))
+        print(f"{fn}: {len(blob)} bytes, name {w2.name!r}, id {W.dial_id(w2.name)}")
+        previews.append(preview)
+    sheet = Image.new("RGBA", (S * 2 + 20, S * 2 + 20), (40, 40, 40, 255))
+    for k, p in enumerate(previews):
+        sheet.alpha_composite(p, ((k % 2) * (S + 20), (k // 2) * (S + 20)))
+    sheet.save(os.path.join(out, "all_faces.png"))
+
+
+if __name__ == "__main__":
+    main()
