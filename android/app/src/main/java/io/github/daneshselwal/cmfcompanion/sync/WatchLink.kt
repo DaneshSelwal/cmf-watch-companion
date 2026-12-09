@@ -129,7 +129,11 @@ object WatchLink {
             Cmd.FIND_PHONE -> if (settings.findPhone) {
                 if (m.payload.firstOrNull() == 1.toByte()) PhoneFinder.start(app) else PhoneFinder.stop(app)
             }
-            Cmd.MUSIC_BUTTON -> if (settings.musicControl) Features.musicButton(m.payload)?.let { MediaBridge.handle(app, it) }
+            Cmd.MUSIC_BUTTON -> when {
+                !settings.musicControl -> AppLog.add("watch music button ignored: music control is off")
+                else -> Features.musicButton(m.payload)?.let { MediaBridge.handle(app, it) }
+                    ?: AppLog.add("watch music button with unknown code ${m.payload.joinToString("") { "%02x".format(it) }}")
+            }
             else -> {}
         }
     }
@@ -145,7 +149,8 @@ object WatchLink {
         sync.saveSeen(fw, b?.level, b?.charging)
         AppLog.add("battery ${b?.level ?: "unknown"}%, firmware $fw")
         rememberFaceList(c)
-        MediaBridge.push(app)
+        MediaBridge.push(app, force = true)
+        weatherIfStale()
     }
 
     /** Store the watch's installed-face list (0xA055) if it sent one on this link. */
@@ -207,6 +212,29 @@ object WatchLink {
 
     /** Apply changed settings now if connected (otherwise on the next connection). */
     fun settingsChanged() = post("settings", connectIfNeeded = false) { pushSettings(it, force = false) }
+
+    /** After connecting: send weather if it is on and the last update is over an hour old. */
+    fun weatherIfStale(force: Boolean = false) {
+        val s = WatchSettings(app)
+        if (!s.weatherEnabled) return
+        val now = System.currentTimeMillis() / 1000
+        if (!force && now - s.lastWeatherSent < 3600) return
+        s.lastWeatherSent = now   // claim the slot so parallel triggers don't double up
+        scope.launch {
+            try {
+                val w = io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher.fetch(app)
+                if (w == null) {
+                    s.lastWeatherSent = 0
+                    AppLog.add("weather not sent: " + io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher.lastProblem)
+                } else {
+                    sendWeather(w)
+                }
+            } catch (e: Exception) {
+                s.lastWeatherSent = 0
+                AppLog.add("weather failed: ${e.message}")
+            }
+        }
+    }
 
     suspend fun sendWeather(w: WeatherNow) = use { c ->
         c.send(Cmd.WEATHER_SET_1, Features.weather(w, System.currentTimeMillis() / 1000))

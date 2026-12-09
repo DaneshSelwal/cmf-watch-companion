@@ -466,8 +466,9 @@ private fun WeatherPage(vm: WatchViewModel) {
         vm.change(false) { weatherEnabled = ok }
         if (ok) vm.sendWeatherNow()
     }
+    val hasPerm = WeatherFetcher.hasLocationPermission(ctx)
     Panel {
-        Toggle("Weather on the watch", "Updated every 3 hours while connected", vm.settings.weatherEnabled) { v ->
+        Toggle("Weather on the watch", "Sent when the watch connects and every hour", vm.settings.weatherEnabled && hasPerm) { v ->
             if (v && !WeatherFetcher.hasLocationPermission(ctx)) perm.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
             else vm.change(false) { weatherEnabled = v }
         }
@@ -475,7 +476,10 @@ private fun WeatherPage(vm: WatchViewModel) {
             "Uses Open-Meteo (free, no account). Only your approximate position (rounded to about 1 km) is sent to it, nothing else.",
             color = Palette.Dim, fontSize = 12.sp,
         )
-        if (vm.settings.weatherEnabled) OutlinedButton(enabled = !vm.busy, onClick = { vm.sendWeatherNow() }) { Text("Update weather now") }
+        if (vm.settings.weatherEnabled && !hasPerm) {
+            Text("Weather needs your rough location. Tap the switch to allow it.", color = Palette.Accent, fontSize = 13.sp)
+        }
+        if (vm.settings.weatherEnabled && hasPerm) OutlinedButton(enabled = !vm.busy, onClick = { vm.sendWeatherNow() }) { Text("Update weather now") }
     }
 }
 

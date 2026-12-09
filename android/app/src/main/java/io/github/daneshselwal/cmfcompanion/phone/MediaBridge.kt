@@ -54,8 +54,9 @@ object MediaBridge {
     }
 
     /** Send the current track to the watch if connected (never connects just for this). */
-    fun push(context: Context) {
+    fun push(context: Context, force: Boolean = false) {
         if (!WatchSettings(context).musicControl) return
+        if (force) lastSentKey = null
         val c = controller
         val md = c?.metadata
         val state = when (c?.playbackState?.state) {
@@ -77,6 +78,9 @@ object MediaBridge {
 
     fun handle(context: Context, button: MusicButton) {
         val t = controller?.transportControls
+        io.github.daneshselwal.cmfcompanion.sync.AppLog.add(
+            "watch music button $button" + if (t == null && button != MusicButton.VOLUME_UP && button != MusicButton.VOLUME_DOWN) " (no music app is open on the phone)" else "",
+        )
         val audio = context.getSystemService(AudioManager::class.java)
         when (button) {
             MusicButton.PLAY -> t?.play()

@@ -38,7 +38,8 @@ class WatchSettings(context: Context) {
     var mutedApps: Set<String>
         get() = p.getStringSet("mutedApps", emptySet()) ?: emptySet()
         set(v) { p.edit().putStringSet("mutedApps", v).apply() }
-    var weatherEnabled: Boolean get() = bool("weather", false); set(v) = put("weather", v, false)
+    var weatherEnabled: Boolean get() = bool("weather", true); set(v) = put("weather", v, false)
+    var lastWeatherSent: Long get() = p.getLong("weatherSentAt", 0); set(v) { p.edit().putLong("weatherSentAt", v).apply() }
     var musicControl: Boolean get() = bool("music", true); set(v) = put("music", v, false)
     var findPhone: Boolean get() = bool("findPhone", true); set(v) = put("findPhone", v, false)
 

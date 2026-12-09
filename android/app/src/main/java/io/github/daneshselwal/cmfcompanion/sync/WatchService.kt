@@ -12,7 +12,6 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import io.github.daneshselwal.cmfcompanion.MainActivity
 import io.github.daneshselwal.cmfcompanion.R
-import io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,7 +61,6 @@ class WatchService : Service() {
         val sync = WatchSync(this)
         val settings = WatchSettings(this)
         var backoff = 15_000L
-        var lastWeather = 0L
         while (scope.isActive) {
             if (!settings.keepConnected || sync.key() == null) {
                 stopSelf()
@@ -71,10 +69,7 @@ class WatchService : Service() {
             try {
                 val now = System.currentTimeMillis() / 1000
                 WatchLink.use { c -> if (now - sync.lastFetch() > 3600) sync.fetch(c) }
-                if (settings.weatherEnabled && now - lastWeather > 3 * 3600) {
-                    WeatherFetcher.fetch(this)?.let { WatchLink.sendWeather(it) }
-                    lastWeather = now
-                }
+                WatchLink.weatherIfStale()
                 val info = sync.info()
                 update("Connected to ${info.name ?: "watch"}${info.battery?.let { " · battery $it%" } ?: ""}")
                 backoff = 15_000L

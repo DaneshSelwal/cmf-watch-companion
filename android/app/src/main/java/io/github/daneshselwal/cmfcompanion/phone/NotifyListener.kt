@@ -44,7 +44,8 @@ class NotifyListener : NotificationListenerService() {
             n.flags and Notification.FLAG_GROUP_SUMMARY != 0 -> "group summary"
             sbn.isOngoing && !isCall -> "ongoing"
             category != null && category in SKIP_CATEGORIES -> "category $category"
-            s.forwardOnlyWhenScreenOff && getSystemService(PowerManager::class.java).isInteractive -> "screen is on"
+            // A ringing call turns the screen on, so this filter must never apply to calls.
+            !isCall && s.forwardOnlyWhenScreenOff && getSystemService(PowerManager::class.java).isInteractive -> "screen is on"
             else -> null
         }
         if (skip != null) {
@@ -72,6 +73,7 @@ class NotifyListener : NotificationListenerService() {
             else -> title
         }
         val body = if (isCall) (text.ifEmpty { "Incoming call" }) else text
+        if (isCall) AppLog.add("incoming call from $pkg: sending alert to watch")
         val payload = Features.notification(Features.iconFor(pkg, isCall), n.`when`.takeIf { it > 0 }?.div(1000) ?: (now / 1000), shownTitle, body)
         send(payload, appName)
     }

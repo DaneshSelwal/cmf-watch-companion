@@ -122,7 +122,7 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     fun resendSettings() = run("Settings") { WatchLink.use { WatchLink.pushSettings(it, force = true) }; null }
 
     fun sendWeatherNow() = run("Weather") {
-        val w = WeatherFetcher.fetch(getApplication()) ?: error("no location yet (open a maps app once) or no internet")
+        val w = WeatherFetcher.fetch(getApplication()) ?: error(WeatherFetcher.lastProblem.ifEmpty { "no internet" })
         WatchLink.sendWeather(w)
         null
     }

@@ -27,15 +27,38 @@ object WeatherFetcher {
     fun hasLocationPermission(context: Context) =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    /** Why the last [fetch] returned nothing (for the log). */
+    @Volatile var lastProblem = ""
+
+    /** A saved position under 6 hours old, else a fresh one from the network/GPS (up to 20 s). */
     @Suppress("MissingPermission")
-    private fun lastLocation(context: Context): Location? {
-        if (!hasLocationPermission(context)) return null
+    private suspend fun location(context: Context): Location? {
+        if (!hasLocationPermission(context)) { lastProblem = "location permission not given"; return null }
         val lm = context.getSystemService(LocationManager::class.java)
-        return lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+        if (!lm.isLocationEnabled) { lastProblem = "phone location is switched off"; return null }
+        val saved = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+        if (saved != null && System.currentTimeMillis() - saved.time < 6 * 3600_000) return saved
+        val providers = listOf(LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+            .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+        for (provider in providers) {
+            val fresh = kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                kotlinx.coroutines.suspendCancellableCoroutine<Location?> { cont ->
+                    val cancel = android.os.CancellationSignal()
+                    cont.invokeOnCancellation { cancel.cancel() }
+                    runCatching {
+                        lm.getCurrentLocation(provider, cancel, context.mainExecutor) { l -> if (cont.isActive) cont.resumeWith(Result.success(l)) }
+                    }.onFailure { if (cont.isActive) cont.resumeWith(Result.success(null)) }
+                }
+            }
+            if (fresh != null) return fresh
+        }
+        if (saved == null) lastProblem = "the phone could not find its location"
+        return saved
     }
 
     suspend fun fetch(context: Context): WeatherNow? = withContext(Dispatchers.IO) {
-        val loc = lastLocation(context) ?: return@withContext null
+        lastProblem = ""
+        val loc = location(context) ?: return@withContext null
         val lat = "%.2f".format(Locale.US, loc.latitude)
         val lon = "%.2f".format(Locale.US, loc.longitude)
         val url = URL(
@@ -49,7 +72,7 @@ object WeatherFetcher {
             connectTimeout = 10_000
             readTimeout = 10_000
             try {
-                if (responseCode != 200) return@withContext null
+                if (responseCode != 200) { lastProblem = "weather service answered $responseCode"; return@withContext null }
                 inputStream.bufferedReader().readText()
             } finally {
                 disconnect()
