@@ -37,8 +37,8 @@ class SummaryBuilder(private val dao: HealthDao, private val zone: ZoneId = Zone
             val spo2 = dao.spo2List(from, to).map { it.spo2 }.filter { it > 0 }
             val hrText = if (hr.isEmpty()) "—" else "${hr.min()}–${hr.max()}, ${hr.average().toInt()}"
             sb.appendLine(
-                "| ${d.format(day)} | ${if (act.isEmpty()) "—" else act.sumOf { it.steps }} | " +
-                    "${if (act.isEmpty()) "—" else act.sumOf { it.calories }} | $hrText | $resting | " +
+                "| ${d.format(day)} | ${if (act.isEmpty()) "—" else act.maxOf { it.steps }} | " +
+                    "${if (act.isEmpty()) "—" else act.maxOf { it.calories }} | $hrText | $resting | " +
                     "${stress.avgOrDash()} | ${spo2.avgOrDash()} |",
             )
         }

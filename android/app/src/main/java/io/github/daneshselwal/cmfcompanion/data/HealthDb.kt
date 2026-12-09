@@ -81,7 +81,9 @@ abstract class HealthDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) abstract suspend fun raw(rows: List<RawRow>)
     @Insert abstract suspend fun syncLog(row: SyncLogRow)
 
-    @Query("SELECT SUM(steps) AS steps, SUM(calories) AS calories, SUM(distance) AS distance FROM activity WHERE ts >= :from AND ts < :to")
+    // The watch's step / calorie / distance counters are cumulative for the day (Gadgetbridge
+    // converts them with convertCumulativeSteps), so the day total is the largest value.
+    @Query("SELECT MAX(steps) AS steps, MAX(calories) AS calories, MAX(distance) AS distance FROM activity WHERE ts >= :from AND ts < :to")
     abstract fun daySummary(from: Long, to: Long): Flow<DaySummary>
 
     @Query("SELECT MIN(bpm) AS minBpm, MAX(bpm) AS maxBpm, AVG(bpm) AS avgBpm, COUNT(*) AS samples FROM heart_rate WHERE ts >= :from AND ts < :to AND bpm > 0")
@@ -127,6 +129,30 @@ abstract class HealthDao {
     abstract fun lastSync(): Flow<SyncLogRow?>
 
     @Query("SELECT COUNT(*) FROM raw_record") abstract fun rawCount(): Flow<Int>
+
+    @Query("SELECT * FROM raw_record WHERE type LIKE 'WORKOUT_V%' ORDER BY id DESC")
+    abstract fun workoutRows(): Flow<List<RawRow>>
+
+    @Query("SELECT * FROM gps WHERE ts >= :from AND ts <= :to ORDER BY ts")
+    abstract suspend fun gpsBetween(from: Long, to: Long): List<GpsRow>
+
+    @Query("SELECT * FROM activity WHERE ts >= :from AND ts < :to ORDER BY ts")
+    abstract fun activityFlow(from: Long, to: Long): Flow<List<ActivityRow>>
+
+    @Query("SELECT * FROM spo2 ORDER BY ts DESC LIMIT 1")
+    abstract fun lastSpo2(): Flow<Spo2Row?>
+
+    @Query("SELECT * FROM stress ORDER BY ts DESC LIMIT 1")
+    abstract fun lastStress(): Flow<StressRow?>
+
+    @Query("SELECT * FROM heart_rate WHERE bpm > 0 ORDER BY ts DESC LIMIT 1")
+    abstract fun lastHeartRate(): Flow<HeartRateRow?>
+
+    @Query("SELECT * FROM sleep_session ORDER BY start DESC LIMIT :n")
+    abstract fun recentSleep(n: Int): Flow<List<SleepSessionRow>>
+
+    @Query("SELECT * FROM sync_log ORDER BY id DESC LIMIT 20")
+    abstract fun syncHistory(): Flow<List<SyncLogRow>>
 
     @Transaction
     open suspend fun store(records: List<Record>, now: Long) {

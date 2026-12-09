@@ -266,6 +266,18 @@ class WatchConnection(private val context: Context, private val log: (String) ->
         log("watch time set (UTC${if (offset >= 0) "+" else "-"}${java.time.Duration.ofMillis(kotlin.math.abs(offset.toLong())).let { "%d:%02d".format(it.toHours(), it.toMinutesPart()) }})")
     }
 
+    /**
+     * Turn the watch's all-day monitoring on or off (Gadgetbridge's HEART_MONITORING_ENABLED_SET:
+     * [what, on/off] with what = 01 heart rate, 02 SpO2, 04 stress).
+     */
+    suspend fun setMonitoring(heartRate: Boolean, spo2: Boolean, stress: Boolean) {
+        fun b(v: Boolean): Byte = if (v) 1 else 0
+        send(Cmd.HEART_MONITORING_ENABLED_SET, byteArrayOf(0x01, b(heartRate)))
+        send(Cmd.HEART_MONITORING_ENABLED_SET, byteArrayOf(0x02, b(spo2)))
+        send(Cmd.HEART_MONITORING_ENABLED_SET, byteArrayOf(0x04, b(stress)))
+        log("monitoring set: heart rate ${if (heartRate) "on" else "off"}, SpO2 ${if (spo2) "on" else "off"}, stress ${if (stress) "on" else "off"}")
+    }
+
     suspend fun firmwareVersion(): String {
         send(Cmd.FIRMWARE_VERSION_GET, byteArrayOf(Auth.A5))
         return waitFor(Cmd.FIRMWARE_VERSION_RET).payload.joinToString(".") { (it.toInt() and 0xFF).toString() }
