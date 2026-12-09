@@ -366,7 +366,7 @@ GE, LE = 0x05, 0x06
 DAY_TERMS = [((0x07, GE, 6), (0x07, LE, 21)), ((0x07, EQ, 22), (0x0B, LE, 44))]               # 06:00-22:44
 NIGHT_TERMS = [((0x07, GE, 23),), ((0x07, LE, 5),), ((0x07, EQ, 22), (0x0B, GE, 45))]          # 22:45-05:59
 TIME_BOX, DATE_XY, WDAY_XY = (196, 150, 248), (322, 236), (370, 239)
-TEMP_BOX, DIST_BOX, STEPS_BOX = (16, 232), (166, 366), (112, 406)
+TEMP_BOX, DIST_BOX, STEPS_BOX = (286, 278), (166, 366), (112, 406)
 
 
 def jpeg(img: Image.Image) -> bytes:
