@@ -1,0 +1,271 @@
+package io.github.daneshselwal.cmfcompanion.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import io.github.daneshselwal.cmfcompanion.protocol.Auth
+import io.github.daneshselwal.cmfcompanion.protocol.Cmd
+import io.github.daneshselwal.cmfcompanion.protocol.Frame
+import io.github.daneshselwal.cmfcompanion.protocol.FrameDecoder
+import io.github.daneshselwal.cmfcompanion.protocol.Message
+import io.github.daneshselwal.cmfcompanion.records.RawRecord
+import io.github.daneshselwal.cmfcompanion.records.Record
+import io.github.daneshselwal.cmfcompanion.records.RecordException
+import io.github.daneshselwal.cmfcompanion.records.Records
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import java.util.UUID
+import kotlin.coroutines.resume
+
+private fun uuid(s: String): UUID = UUID.fromString(s)
+
+object Uuids {
+    val CMD_SERVICE = uuid("0000fff0-0000-1000-8000-00805f9b34fb")
+    val CMD_READ = uuid("0000fff1-0000-1000-8000-00805f9b34fb")
+    val CMD_WRITE = uuid("0000fff2-0000-1000-8000-00805f9b34fb")
+    val DATA_SERVICE = uuid("02f00000-0000-0000-0000-00000000ffe0")
+    val DATA_WRITE = uuid("02f00000-0000-0000-0000-00000000ffe1")
+    val DATA_READ = uuid("02f00000-0000-0000-0000-00000000ffe2")
+    val FIRMWARE_WRITE = uuid("02f00000-0000-0000-0000-00000000ff01") // never written
+    val BATTERY_SERVICE = uuid("0000180f-0000-1000-8000-00805f9b34fb")
+    val BATTERY_LEVEL = uuid("00002a19-0000-1000-8000-00805f9b34fb")
+    val CCCD = uuid("00002902-0000-1000-8000-00805f9b34fb")
+}
+
+/**
+ * One BLE connection to the watch. Every GATT operation is serialized and awaited
+ * (Android allows only one outstanding operation per connection).
+ * Callers must hold BLUETOOTH_SCAN / BLUETOOTH_CONNECT permissions.
+ */
+@SuppressLint("MissingPermission")
+class WatchConnection(private val context: Context, private val log: (String) -> Unit) {
+    private val adapter = context.getSystemService(BluetoothManager::class.java).adapter
+    private var gatt: BluetoothGatt? = null
+    private var mtu = Frame.DEFAULT_MTU
+    private val opMutex = Mutex()
+    private var pending: CompletableDeferred<Any?>? = null
+    private var connected: CompletableDeferred<Unit>? = null
+    private val incoming = Channel<Message>(Channel.UNLIMITED)
+    private val cmdDecoder = FrameDecoder(log = log)
+    private val dataDecoder = FrameDecoder(log = log)
+
+    private var key: ByteArray? = null
+        set(value) {
+            field = value
+            cmdDecoder.key = value
+            dataDecoder.key = value
+        }
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                connected?.complete(Unit)
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                log("disconnected (status $status)")
+                connected?.completeExceptionally(IllegalStateException("disconnected, status $status"))
+                pending?.completeExceptionally(IllegalStateException("disconnected"))
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = done(status, null)
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) = done(status, mtu)
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) = done(status, null)
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) = done(status, null)
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) =
+            done(status, value)
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            val decoder = when (c.uuid) {
+                Uuids.CMD_READ -> cmdDecoder
+                Uuids.DATA_READ -> dataDecoder
+                else -> return
+            }
+            decoder.feed(value).forEach { incoming.trySend(it) }
+        }
+
+        private fun done(status: Int, value: Any?) {
+            val p = pending ?: return
+            if (status == BluetoothGatt.GATT_SUCCESS) p.complete(value)
+            else p.completeExceptionally(IllegalStateException("GATT status $status"))
+        }
+    }
+
+    /** Find the watch: first among bonded devices, then by scanning (it only advertises when not connected). */
+    suspend fun find(timeoutMs: Long = 15_000): BluetoothDevice? {
+        adapter.bondedDevices.firstOrNull { it.name?.startsWith(WATCH_NAME_PREFIX) == true }?.let {
+            log("found bonded ${it.name}")
+            return it
+        }
+        log("scanning…")
+        val scanner = adapter.bluetoothLeScanner ?: return null
+        return try {
+            withTimeout(timeoutMs) {
+                suspendCancellableCoroutine { cont ->
+                    val cb = object : ScanCallback() {
+                        override fun onScanResult(type: Int, result: ScanResult) {
+                            val name = result.scanRecord?.deviceName ?: result.device.name ?: return
+                            if (name.startsWith(WATCH_NAME_PREFIX) && cont.isActive) {
+                                scanner.stopScan(this)
+                                log("found $name (rssi ${result.rssi})")
+                                cont.resume(result.device)
+                            }
+                        }
+                    }
+                    scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
+                    cont.invokeOnCancellation { scanner.stopScan(cb) }
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    suspend fun connect(device: BluetoothDevice) {
+        connected = CompletableDeferred()
+        gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+        withTimeout(20_000) { connected!!.await() }
+        log("connected")
+        mtu = (op { gatt!!.requestMtu(247) } as? Int) ?: Frame.DEFAULT_MTU
+        log("MTU $mtu")
+        op { gatt!!.discoverServices() }
+        enableNotify(Uuids.CMD_SERVICE, Uuids.CMD_READ)
+        enableNotify(Uuids.DATA_SERVICE, Uuids.DATA_READ)
+    }
+
+    private suspend fun enableNotify(service: UUID, char: UUID) {
+        val c = characteristic(service, char)
+        gatt!!.setCharacteristicNotification(c, true)
+        val d = c.getDescriptor(Uuids.CCCD) ?: error("no CCCD on $char")
+        op { gatt!!.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS }
+    }
+
+    private fun characteristic(service: UUID, char: UUID): BluetoothGattCharacteristic =
+        gatt?.getService(service)?.getCharacteristic(char) ?: error("characteristic $char not found")
+
+    /** Run one GATT operation and wait for its callback. */
+    private suspend fun op(start: () -> Boolean): Any? = opMutex.withLock {
+        val p = CompletableDeferred<Any?>()
+        pending = p
+        if (!start()) error("GATT operation refused")
+        withTimeout(10_000) { p.await() }
+    }
+
+    suspend fun send(cmd: Cmd, payload: ByteArray = ByteArray(0)) {
+        val c = characteristic(Uuids.CMD_SERVICE, Uuids.CMD_WRITE)
+        check(c.uuid != Uuids.FIRMWARE_WRITE)
+        for (frame in Frame.encode(cmd, payload, key, mtu)) {
+            // The watch only reacts to write-without-response (Android's default for these characteristics).
+            op { gatt!!.writeCharacteristic(c, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS }
+        }
+    }
+
+    suspend fun waitFor(vararg cmds: Cmd, timeoutMs: Long = 10_000): Message = withTimeout(timeoutMs) {
+        var result: Message? = null
+        while (result == null) {
+            val m = incoming.receive()
+            if (m.cmd == Cmd.AUTH_FAILED && Cmd.AUTH_FAILED !in cmds) {
+                throw Auth.AuthException("watch replied AUTH_FAILED (${String(m.payload)})")
+            }
+            if (m.cmd in cmds) result = m else log("(ignored ${m.name}, ${m.payload.size} B)")
+        }
+        result
+    }
+
+    suspend fun authenticate(k1: ByteArray, phoneName: String = "CMF Companion") {
+        key = k1
+        send(Cmd.AUTH_PHONE_NAME, Auth.phoneNamePayload(phoneName))
+        waitFor(Cmd.AUTH_WATCH_MAC)
+        send(Cmd.AUTH_NONCE_REQUEST, byteArrayOf(Auth.A5))
+        val nonce = waitFor(Cmd.AUTH_NONCE_REPLY)
+        key = Auth.sessionKey(nonce.payload, k1)
+        send(Cmd.AUTHENTICATED_CONFIRM_REQUEST, byteArrayOf(Auth.A5))
+        waitFor(Cmd.AUTHENTICATED_CONFIRM_REPLY)
+        log("authenticated")
+    }
+
+    suspend fun firmwareVersion(): String {
+        send(Cmd.FIRMWARE_VERSION_GET, byteArrayOf(Auth.A5))
+        return waitFor(Cmd.FIRMWARE_VERSION_RET).payload.joinToString(".") { (it.toInt() and 0xFF).toString() }
+    }
+
+    /**
+     * Download recorded data (Gadgetbridge's flow): FETCH_1 → ACK_1(01) → FETCH_2 → ACK_2(since) →
+     * record messages → ACK_1(02). Read-only: the watch gets no per-record acknowledgement from us.
+     * Returns the records plus the "since" timestamp the watch reported.
+     */
+    suspend fun fetchRecords(onProgress: (Int) -> Unit = {}): Pair<List<Record>, Long?> {
+        val records = mutableListOf<Record>()
+        var since: Long? = null
+        send(Cmd.ACTIVITY_FETCH_1, byteArrayOf(Auth.A5))
+        val ack = waitFor(Cmd.ACTIVITY_FETCH_ACK_1)
+        if (ack.payload.firstOrNull() == 0x02.toByte()) {
+            log("watch: nothing to fetch")
+            return records to null
+        }
+        send(Cmd.ACTIVITY_FETCH_2, byteArrayOf(Auth.A5))
+        // The stream can be long; give up only after 30 s of silence.
+        while (true) {
+            val m = try {
+                withTimeout(30_000) { incoming.receive() }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                log("fetch: no data for 30 s, stopping")
+                break
+            }
+            when (m.cmd) {
+                Cmd.ACTIVITY_FETCH_ACK_2 -> {
+                    since = runCatching { Records.fetchSince(m.payload).sinceTs }.getOrNull()
+                    log("watch sends data since $since")
+                }
+                Cmd.ACTIVITY_FETCH_ACK_1 -> if (m.payload.firstOrNull() == 0x02.toByte()) {
+                    log("fetch finished")
+                    break
+                }
+                Cmd.AUTH_FAILED -> throw Auth.AuthException("watch replied AUTH_FAILED during fetch")
+                else -> {
+                    val parsed = try {
+                        Records.parse(m.cmd, m.payload)
+                    } catch (e: RecordException) {
+                        log("could not parse ${m.name}: ${e.message}; kept raw")
+                        listOf(RawRecord(m.name, m.payload))
+                    }
+                    if (parsed == null) log("(ignored ${m.name}, ${m.payload.size} B)")
+                    else {
+                        records += parsed
+                        onProgress(records.size)
+                    }
+                }
+            }
+        }
+        return records to since
+    }
+
+    suspend fun batteryLevel(): Int {
+        val c = characteristic(Uuids.BATTERY_SERVICE, Uuids.BATTERY_LEVEL)
+        val v = op { gatt!!.readCharacteristic(c) } as ByteArray
+        return v[0].toInt() and 0xFF
+    }
+
+    fun close() {
+        gatt?.disconnect()
+        gatt?.close()
+        gatt = null
+    }
+
+    companion object {
+        const val WATCH_NAME_PREFIX = "CMF Watch Pro"
+    }
+}

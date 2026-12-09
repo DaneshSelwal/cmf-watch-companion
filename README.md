@@ -15,9 +15,9 @@ Early development. See [PROGRESS.md](PROGRESS.md).
 | Phase | What | State |
 |---|---|---|
 | 0 | BLE recon: find the watch, map its GATT services | done |
-| 1 | Python library + CLI: auth, fetch all data, SQLite, CSV/JSON export | in progress |
-| 2 | Android app (Kotlin, Jetpack Compose, Room): sync + dashboard | planned |
-| 3 | AI assessments and coaching | planned |
+| 1 | Python library + CLI: auth, fetch all data, SQLite, CSV/JSON export | in progress (auth works) |
+| 2 | Android app (Kotlin, Jetpack Compose, Room): sync + dashboard | in progress |
+| 3 | AI: summaries for Claude (share/Drive export), optional Claude API later | started (share export) |
 | 4 | Watch control: settings, alarms, watch faces | planned |
 
 Scope: the CMF watch family (Watch Pro / Pro 2 / Pro 3). Only the Pro 2 has been tested.
@@ -45,12 +45,36 @@ On macOS, run BLE scripts from a terminal app that has Bluetooth permission.
 The watch usually isn't visible while it's connected to your phone; turn the phone's
 Bluetooth off to scan.
 
+## Android app
+
+`android/` holds the phone app: it connects to the watch, logs in with the watch key, syncs
+records into an on-phone database, shows today's numbers, and shares a 7-day Markdown summary
+(with the share sheet, to the Claude app, Google Drive, …). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Build (JDK 17 + Android SDK 35):
+
+```bash
+cd android
+./gradlew testDebugUnitTest   # protocol + record parsers vs. Python vectors
+./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
+```
+
+**The watch key.** The watch only talks to a phone that knows its 16-byte key. Today the only way
+we know to get it is from a Bluetooth capture of the official app pairing (see PROTOCOL.md,
+"key recovery"). Put it in a text file as 32 hex characters and use **Import key file** in the app
+(or **Paste key**). The key stays in the app's private storage; the app only ever shows its fingerprint.
+Never commit or share it.
+
+The official app and this one share the key, but only one can be connected to the watch at a time.
+
 ## Layout
 
 ```
-src/cmfwatch/   protocol library (commands, framing/crypto, auth, record parsers)
+src/cmfwatch/   Python protocol library (commands, framing/crypto, auth, record parsers)
 tools/          command-line scripts
 tests/          offline tests
+android/        Android app (Kotlin, Compose, Room)
+docs/           architecture notes
 ```
 
 ## License

@@ -92,6 +92,12 @@ Then GB sends `TIME` (`>ii`: unix seconds, UTC offset in **ms**, big-endian), `F
 
 ## Fetching recorded data (GB)
 
+**Confirmed from a decrypted Nothing X capture (2026-12-08, `tools/decrypt_snoop.py`):** the flow below is
+exactly what Nothing X does. Some record messages arrive right after `ACK_1 01`, before `FETCH_2` is sent.
+The watch sends each record **once**: a fetch at 22:05 returned HR 22:00–22:05, the next at 22:11 returned only
+the new 22:10 samples. So whichever app fetches first gets the data; the other won't see it.
+`HEART_RATE_RESTING` = `u32le ts, u8 bpm` (5 bytes; ts = time of the fetch).
+
 1. Send `ACTIVITY_FETCH_1` (`A5`). Watch: `ACTIVITY_FETCH_ACK_1` `01`.
 2. Send `ACTIVITY_FETCH_2` (`A5`). Watch: `ACTIVITY_FETCH_ACK_2` = `since_ts:u32le, flags[4]`, then streams records.
 3. `ACTIVITY_FETCH_ACK_1` `02` = finished.
@@ -102,7 +108,7 @@ Records (little-endian, timestamps in unix seconds):
 |---|---|---|
 | `ACTIVITY_DATA` 0056/0001 | 32 B: ts, steps, distance, calories (u32), 16 B unknown | GB |
 | `HEART_RATE_MANUAL_AUTO` 0053/0001, `HEART_RATE_WORKOUT` 00e0/0001 | 8 B: ts, bpm | GB |
-| `HEART_RATE_RESTING` 00da/0001 | **unknown** — GB does not decode it | open |
+| `HEART_RATE_RESTING` 00da/0001 | `u32le ts, u8 bpm` (5 B) | decoded from real capture |
 | `STRESS` 009d/0001 | 8 B: ts, value | GB |
 | `SPO2` 0055/0001 | 8 B: ts, value | GB |
 | `SLEEP_DATA` 0058/0001 | start, wakeup (u32), 10 B metadata, then 8 B stages: ts u32, duration u16, stage u16 | GB |

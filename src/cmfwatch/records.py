@@ -41,6 +41,12 @@ class HeartRateSample:
 
 
 @dataclass(frozen=True)
+class RestingHeartRate:
+    ts: int
+    bpm: int
+
+
+@dataclass(frozen=True)
 class StressSample:
     ts: int
     stress: int
@@ -107,6 +113,13 @@ def parse_heart_rate(p: bytes, kind: str) -> list[HeartRateSample]:
     return [HeartRateSample(ts, v, kind) for ts, v in _pairs(p, "heart rate")]
 
 
+def parse_resting_heart_rate(p: bytes) -> list[RestingHeartRate] | RawRecord:
+    """u32le ts + u8 bpm (decoded from a real Pro 2 capture, 2026-12-08; Gadgetbridge doesn't decode it)."""
+    if not p or len(p) % 5:
+        return RawRecord(Cmd.HEART_RATE_RESTING.name, p)
+    return [RestingHeartRate(*struct.unpack_from("<IB", p, o)) for o in range(0, len(p), 5)]
+
+
 def parse_stress(p: bytes) -> list[StressSample]:
     return [StressSample(ts, v) for ts, v in _pairs(p, "stress")]
 
@@ -153,8 +166,7 @@ def parse(cmd: Cmd, payload: bytes):
         case Cmd.HEART_RATE_WORKOUT:
             return parse_heart_rate(payload, "workout")
         case Cmd.HEART_RATE_RESTING:
-            # Gadgetbridge does not decode this one ("not implemented"): keep raw until we see real bytes.
-            return RawRecord(cmd.name, payload)
+            return parse_resting_heart_rate(payload)
         case Cmd.STRESS:
             return parse_stress(payload)
         case Cmd.SPO2:

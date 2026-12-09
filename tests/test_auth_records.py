@@ -122,3 +122,10 @@ def test_workouts_and_gps_and_fetch_ack():
     assert (p.ts, p.lon_raw, p.lat_raw) == (1, -2, 3)
     f = records.parse(Cmd.ACTIVITY_FETCH_ACK_2, struct.pack("<I", 1700000000) + b"\x01\x02\x03\x04")
     assert f.since_ts == 1700000000 and f.flags == b"\x01\x02\x03\x04"
+
+
+def test_resting_heart_rate_real_capture():
+    # Decrypted from a real Nothing X <-> Pro 2 sync (2026-12-08 22:05:43, 73 bpm).
+    r = records.parse(Cmd.HEART_RATE_RESTING, bytes.fromhex("e738186b49"))
+    assert r == [records.RestingHeartRate(1796749543, 73)]
+
