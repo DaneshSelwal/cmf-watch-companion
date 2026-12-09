@@ -165,7 +165,8 @@ def day_frame(s: int) -> Image.Image:
     # tap marks under the hand that is down
     hx = hand[0] + 4
     d.line([(hx, 322), (hx + 5, 317)], fill=(240, 160, 120), width=2)
-    code_bits(d, s, TYPING_FRAMES)
+    if not os.environ.get("ORBIT"):
+        code_bits(d, s, TYPING_FRAMES)
     return im
 
 
@@ -250,6 +251,23 @@ def hand_widget(res: int, value_id: int, img: Image.Image, tail: int, centre=Non
     pivot = W.Node(0x05, bytes([1]) + struct.pack("<HH", px, py))
     kids = [st, pivot]
     return W.Node(0x70, b"".join(tlv(c.tag, c.value) for c in kids), children=kids)
+
+
+ORBIT_C, ORBIT_R = (166, 252), 38                  # code symbols circle the laptop on the gliding second value
+
+
+def orbit_image() -> Image.Image:
+    """Square picture rotated around its centre by the seconds value: three symbols on a ring."""
+    side = 2 * ORBIT_R + 40
+    im = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    f = M.font("avenir", 16)
+    c = side // 2
+    for k, (sym, col) in enumerate((("</>", ORANGE[:3]), ("{ }", (120, 170, 130)), ("( )", (130, 150, 220)))):
+        a = k * 2 * math.pi / 3
+        x, y = c + ORBIT_R * math.sin(a), c - ORBIT_R * math.cos(a)
+        d.text((x, y), sym, font=f, fill=col + (255,), anchor="mm")
+    return im
 
 
 def jpeg(img: Image.Image) -> bytes:
@@ -351,6 +369,9 @@ def build(template: bytes):
         anims = [anim_widget(0, 1, S, S - 2, typing, TYPING_MS)]
         if os.environ.get("NO_HANDS"):
             hands = []
+        if os.environ.get("ORBIT"):
+            img = orbit_image()
+            hands.append(hand_widget(add(img), 0x12, img, img.height // 2, ORBIT_C))
         main.children = kids[:2] + anims + [tick] + kids[3:] + hands
     else:
         main.children = kids[:3] + anims + [tick] + kids[3:] + hands
