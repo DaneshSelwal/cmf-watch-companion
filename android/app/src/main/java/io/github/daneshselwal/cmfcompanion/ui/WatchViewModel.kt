@@ -92,7 +92,7 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     var theme by mutableStateOf(settings.theme)
         private set
 
-    fun setTheme(mode: String) {
+    fun chooseTheme(mode: String) {
         settings.theme = mode
         theme = mode
     }

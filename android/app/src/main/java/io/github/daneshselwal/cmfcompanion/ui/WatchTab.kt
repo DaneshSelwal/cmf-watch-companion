@@ -113,8 +113,8 @@ fun WatchTab(
                 Page.ADVANCED -> AdvancedPage(vm, onCheck, onPickKeyFile)
                 Page.APPEARANCE -> Panel {
                     listOf("light" to "Light", "dark" to "Dark", "system" to "Follow the phone").forEach { (k, label) ->
-                        Row(Modifier.fillMaxWidth().clickable { vm.setTheme(k) }, verticalAlignment = Alignment.CenterVertically) {
-                            androidx.compose.material3.RadioButton(vm.theme == k, { vm.setTheme(k) })
+                        Row(Modifier.fillMaxWidth().clickable { vm.chooseTheme(k) }, verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(vm.theme == k, { vm.chooseTheme(k) })
                             Text(label)
                         }
                     }
