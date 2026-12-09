@@ -103,7 +103,7 @@ class WatchConnection(private val context: Context, private val log: (String) ->
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
             if (c.uuid == Uuids.SHELL_READ) {
                 // Carries the pairing secret: never log the content.
-                shellBuffer.add(value)
+                shellBuffer.trySend(value)
                 return
             }
             val decoder = when (c.uuid) {
