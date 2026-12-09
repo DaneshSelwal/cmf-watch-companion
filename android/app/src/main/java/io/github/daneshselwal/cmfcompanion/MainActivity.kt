@@ -11,11 +11,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,12 +81,14 @@ class MainActivity : ComponentActivity() {
 
 private val BLE_PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
 private val ALL_PERMISSIONS = BLE_PERMISSIONS + Manifest.permission.POST_NOTIFICATIONS
-private val TABS = listOf("Today" to "◉", "Activity" to "▲", "Sleep" to "☾", "Health" to "♥", "Watch" to "⌚")
+// Nothing X: two tabs at the top, "My devices" and "Health"; everything else opens from tiles.
+private val TABS = listOf("My devices", "Health")
 
 @Composable
 fun App(vm: WatchViewModel = viewModel()) {
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(0) }
+    var detail by rememberSaveable { mutableStateOf<String?>(null) }   // Health tab sub-page
     var workout by remember { mutableStateOf<WorkoutInfo?>(null) }
     var showSetup by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(vm.askSetup) {
@@ -123,7 +126,13 @@ fun App(vm: WatchViewModel = viewModel()) {
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
-    BackHandler(enabled = workout != null || tab != 0) { if (workout != null) workout = null else tab = 0 }
+    BackHandler(enabled = workout != null || detail != null || tab != 0) {
+        when {
+            workout != null -> workout = null
+            detail != null -> detail = null
+            else -> tab = 0
+        }
+    }
 
     if (showSetup) {
         BackHandler { showSetup = false }
@@ -139,42 +148,44 @@ fun App(vm: WatchViewModel = viewModel()) {
         return
     }
 
-    Scaffold(
-        containerColor = Palette.Bg,
-        bottomBar = {
-            NavigationBar(containerColor = Palette.Card) {
-                TABS.forEachIndexed { i, (label, glyph) ->
-                    NavigationBarItem(
-                        selected = tab == i,
-                        onClick = {
-                            tab = i
-                            if (i != 1) workout = null
-                        },
-                        icon = { Text(glyph, fontSize = 18.sp) },
-                        label = { Text(label, fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Palette.Accent, selectedTextColor = Palette.Accent,
-                            indicatorColor = Palette.CardHi, unselectedIconColor = Palette.Dim, unselectedTextColor = Palette.Dim,
-                        ),
+    Scaffold(containerColor = Palette.Bg) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad)) {
+            if (detail == null && workout == null) TopTabs(tab) { tab = it; detail = null }
+            else if (workout == null) Text(
+                "←", fontSize = 26.sp, color = Palette.Text,
+                modifier = Modifier.padding(start = 20.dp, top = 12.dp).clickable { detail = null },
+            )
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    tab == 0 -> WatchTab(
+                        vm, connect, sync, { withPermissions(vm::checkWatch) },
+                        { pickKeyFile.launch(arrayOf("*/*")) }, { showSetup = true },
                     )
+                    workout != null || detail == "activity" -> ActivityScreen(vm, workout, { workout = it; if (it == null) detail = "activity" }, sync)
+                    detail == "sleep" -> SleepScreen(vm, sync)
+                    detail == "vitals" -> HealthScreen(vm, sync)
+                    else -> TodayScreen(vm, connect, sync, { showSetup = true }, { workout = it }) { detail = it }
                 }
             }
-        },
-    ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            when (tab) {
-                0 -> TodayScreen(vm, connect, sync, { showSetup = true }) {
-                    workout = it
-                    tab = 1
-                }
-                1 -> ActivityScreen(vm, workout, { workout = it }, sync)
-                2 -> SleepScreen(vm, sync)
-                3 -> HealthScreen(vm, sync)
-                else -> WatchTab(
-                    vm, connect, sync, { withPermissions(vm::checkWatch) },
-                    { pickKeyFile.launch(arrayOf("*/*")) }, { showSetup = true },
-                )
-            }
+        }
+    }
+}
+
+/** "My devices   Health" in Nothing X's serif type, the chosen tab dark, the other grey. */
+@Composable
+private fun TopTabs(tab: Int, onTab: (Int) -> Unit) {
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.Bottom,
+    ) {
+        TABS.forEachIndexed { i, label ->
+            Text(
+                label,
+                fontSize = 24.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                color = if (tab == i) Palette.Text else Palette.Dim,
+                modifier = Modifier.padding(end = 18.dp).clickable { onTab(i) },
+            )
         }
     }
 }

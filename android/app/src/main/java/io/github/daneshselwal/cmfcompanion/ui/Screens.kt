@@ -77,7 +77,7 @@ fun pace(secPerKm: Int?): String = if (secPerKm == null || secPerKm <= 0) "—" 
 // ---------- Today ----------
 
 @Composable
-fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, onSetup: () -> Unit, openWorkout: (WorkoutInfo) -> Unit) {
+fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, onSetup: () -> Unit, openWorkout: (WorkoutInfo) -> Unit, open: (String) -> Unit = {}) {
     val today = LocalDate.now(vm.zone)
     val start = vm.dayStart(today)
     val end = start + 86_400
@@ -94,7 +94,7 @@ fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, o
     val lastWorkout = remember(workouts) { workouts.firstNotNullOfOrNull { Workouts.parseHex(it.hex) } }
 
     ScreenColumn {
-        Header("Today", dayFmt.format(today), vm, onSync)
+        StatusLine(vm)                                   // the "My devices / Health" tabs are the header
         if (!vm.paired) ConnectCard(vm, onConnect)
         val ctx = androidx.compose.ui.platform.LocalContext.current
         if (vm.paired && !Perms.allEssential(ctx)) SetupBanner(onSetup)
@@ -103,7 +103,7 @@ fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, o
         val steps = summary?.steps ?: 0
         val kcal = summary?.calories ?: 0
         val metres = summary?.distance ?: 0
-        Panel {
+        Panel(Modifier.clickable { open("activity") }) {
             Text("Today’s activities", fontSize = 15.sp, fontWeight = FontWeight.Medium)
             TrackRings(
                 listOf(
@@ -123,19 +123,34 @@ fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, o
             value = sleep?.let { vm.dao.sleepStages(it.start) }.orEmpty()
         }
         val mini = Modifier.fillMaxWidth().height(64.dp)
-        val tiles = listOf("heart", "spo2", "sleep", "stress")
+        Panel(Modifier.clickable { open("activity") }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Steps", fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Text("$steps/${vm.stepGoal}", fontSize = 15.sp)
+            }
+        }
+        // Nothing X's Health tab: Exercise, Recent exercise, Heart rate, Blood oxygen, Sleep, Stress
+        val tiles = listOf("exercise", "recent", "heart", "spo2", "sleep", "stress")
         TileGrid(tiles) { t, mod ->
             when (t) {
-                "heart" -> GridTile("Heart rate", mod, sub = lastHr?.let { "♥ ${it.bpm} bpm" + (resting?.let { r -> " · rest ${r.bpm}" } ?: "") } ?: "No data", height = 170.dp) {
+                "exercise" -> GridTile("Exercise", mod, sub = "${workouts.size} workouts", glyph = "▲", height = 170.dp, onClick = { open("activity") })
+                "recent" -> GridTile("Recent exercise", mod, sub = lastWorkout?.let { vm.day(it.start) } ?: "None yet", height = 170.dp,
+                    onClick = { lastWorkout?.let(openWorkout) ?: open("activity") }) {
+                    lastWorkout?.let { w ->
+                        Text(km(w.distanceM) + " km", fontSize = 20.sp)
+                        Text(duration(w.durationSec.toLong()), color = Palette.Dim, fontSize = 12.sp)
+                    }
+                }
+                "heart" -> GridTile("Heart rate", mod, sub = lastHr?.let { "♥ ${it.bpm} bpm" + (resting?.let { r -> " · rest ${r.bpm}" } ?: "") } ?: "No data", height = 170.dp, onClick = { open("vitals") }) {
                     TimeChart(hr.filter { it.bpm > 0 }.map { it.ts to it.bpm.toFloat() }, start, end, Palette.Heart, mini)
                 }
-                "spo2" -> GridTile("Blood oxygen", mod, sub = spo2?.let { "${it.spo2} % · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp) {
+                "spo2" -> GridTile("Blood oxygen", mod, sub = spo2?.let { "${it.spo2} % · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp, onClick = { open("vitals") }) {
                     TimeChart(spo2Today.map { it.ts to it.spo2.toFloat() }, start, end, Palette.Spo2, mini, yMin = 80f, yMax = 100f)
                 }
-                "sleep" -> GridTile("Sleep", mod, sub = sleep?.let { duration(it.wakeup - it.start) } ?: "No data", height = 170.dp) {
+                "sleep" -> GridTile("Sleep", mod, sub = sleep?.let { duration(it.wakeup - it.start) } ?: "No data", height = 170.dp, onClick = { open("sleep") }) {
                     sleep?.let { s -> Hypnogram(stages, s.start, s.wakeup, mini) }
                 }
-                else -> GridTile("Stress", mod, sub = stress?.let { "${it.stress} · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp) {
+                else -> GridTile("Stress", mod, sub = stress?.let { "${it.stress} · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp, onClick = { open("vitals") }) {
                     TimeChart(stressToday.map { it.ts to it.stress.toFloat() }, start, end, Palette.Stress, mini, yMin = 0f, yMax = 100f)
                 }
             }
@@ -387,11 +402,22 @@ fun ScreenColumn(content: @Composable androidx.compose.foundation.layout.ColumnS
     )
 }
 
+/** Sync progress and the last status message, for screens whose header is the tab bar. */
+@Composable
+fun StatusLine(vm: WatchViewModel) {
+    if (vm.paired && vm.busy) Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(16.dp), color = Palette.Accent, strokeWidth = 2.dp)
+        Text("  Syncing…", color = Palette.Dim, fontSize = 12.sp)
+    }
+    if (vm.status.isNotEmpty()) Text(vm.status, color = Palette.Dim, fontSize = 12.sp)
+}
+
 @Composable
 fun Header(title: String, subtitle: String, vm: WatchViewModel, onSync: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            // Nothing X page titles: large serif, regular weight
+            Text(title, fontSize = 30.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
             Text(subtitle, color = Palette.Dim, fontSize = 13.sp)
         }
         // Syncing is automatic (on open and in the background), so there is no button, only progress.

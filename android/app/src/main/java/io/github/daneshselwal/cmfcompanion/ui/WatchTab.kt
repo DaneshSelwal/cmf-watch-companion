@@ -81,8 +81,25 @@ private enum class Page(val title: String, val sub: String, val glyph: String) {
     // App
     CLAUDE("Claude", "Let Claude read your health data", "✳"),
     APPEARANCE("Appearance", "Light, dark or follow the phone", "◑"),
-    ADVANCED("Advanced", "Key, log, forget watch", "⚙"),
+    ADVANCED("About", "Firmware, key, log, forget watch", "ⓘ"),
+    DEVICE_SETTINGS("Device Settings", "", "⚙"),
+    MY_PAGE("My page", "Claude, appearance, permissions", "☺"),
 }
+
+// Nothing X's device page: these eight tiles, in this order (ChatGPT voice is a switch tile).
+private val NX_TILES: List<Pair<String, Page?>> = listOf(
+    "Common sports" to Page.WORKOUTS, "ChatGPT voice" to null,
+    "Health monitoring" to Page.HEALTH, "Notifications" to Page.NOTIFICATIONS,
+    "Widgets" to Page.CARDS, "Reminder" to Page.REMINDERS,
+    "Device Settings" to Page.DEVICE_SETTINGS, "About" to Page.ADVANCED,
+)
+
+// What Nothing X keeps under Device Settings, plus our extra watch features.
+private val DEVICE_SETTINGS_PAGES = listOf(
+    Page.CONTACTS, Page.QUICK_REPLIES, Page.DISPLAY, Page.SLEEP, Page.MUSIC, Page.WEATHER,
+    Page.WORLD_CLOCK, Page.FACES, Page.ALARMS, Page.TODO, Page.WOMEN, Page.CALLS, Page.CAMERA,
+)
+private val MY_PAGE_PAGES = listOf(Page.CLAUDE, Page.APPEARANCE)
 
 private val GROUPS: List<Pair<String, List<Page>>> = listOf(
     "On your wrist" to listOf(Page.FACES, Page.CARDS, Page.WORLD_CLOCK, Page.WORKOUTS, Page.DISPLAY),
@@ -100,6 +117,12 @@ private fun groupColor(group: String) = when (group) {
     else -> Palette.Dim
 }
 
+private fun parentOf(p: Page) = when (p) {
+    in DEVICE_SETTINGS_PAGES -> Page.DEVICE_SETTINGS
+    in MY_PAGE_PAGES -> Page.MY_PAGE
+    else -> Page.HOME
+}
+
 @Composable
 fun WatchTab(
     vm: WatchViewModel,
@@ -110,46 +133,42 @@ fun WatchTab(
     onOpenSetup: () -> Unit,
 ) {
     var page by remember { mutableStateOf(Page.HOME) }
-    BackHandler(enabled = page != Page.HOME) { page = Page.HOME }
+    BackHandler(enabled = page != Page.HOME) { page = parentOf(page) }
     val settingsVersion = vm.settingsVersion // read so the screen redraws when settings change
 
     ScreenColumn {
         if (page == Page.HOME) {
-            Header("Watch", vm.info.name ?: "Not connected", vm, onSync)
+            StatusLine(vm)
             if (!vm.paired) ConnectCard(vm, onConnect) else {
                 DeviceCard(vm, onSync)
                 FaceStrip(vm) { page = Page.FACES }
-                QuickSwitches(vm)
             }
             val ctx = LocalContext.current
             val allowed = Perms.allEssential(ctx)
             if (!allowed) MenuGroup("Setup") {
                 MenuItem("!", Palette.Accent, "Permissions & setup", "Something still needs allowing", last = true, badge = "1", onClick = onOpenSetup)
             }
-            // Nothing X lays its settings out as a two-column grid of tiles; same here, one grid per group.
-            GROUPS.forEach { (group, pages) ->
-                val shown = pages.filter { vm.paired || it == Page.CLAUDE || it == Page.ADVANCED || it == Page.APPEARANCE }
-                if (shown.isNotEmpty()) {
-                    SectionTitle(group, Modifier.padding(start = 4.dp, top = 8.dp))
-                    val items: List<Page?> = shown + if (group == "App" && allowed) listOf(null) else emptyList()
-                    TileGrid(items) { p, mod ->
-                        if (p == null) GridTile("Permissions & setup", mod, sub = "Everything allowed", glyph = "✓", glyphColor = Palette.Steps, height = 120.dp, onClick = onOpenSetup)
-                        else GridTile(p.title, mod, sub = p.sub, glyph = p.glyph, glyphColor = groupColor(group), height = 120.dp, onClick = { page = p })
-                    }
+            if (vm.paired) TileGrid(NX_TILES) { (title, p), mod ->
+                when {
+                    p == null -> GridTile(title, mod, sub = "Off", height = 140.dp, trailing = {
+                        androidx.compose.material3.Switch(checked = false, onCheckedChange = null, enabled = false)
+                    })
+                    p == Page.WORKOUTS -> GridTile(title, mod, sub = "Workouts on the watch", glyph = "⤨", height = 140.dp, onClick = { page = p })
+                    p == Page.REMINDERS -> GridTile(title, mod, sub = "Stand up, drink water", glyph = "☰", height = 140.dp, onClick = { page = p })
+                    p == Page.ADVANCED -> GridTile(title, mod, sub = vm.info.name ?: "CMF watch", glyph = "ⓘ", height = 140.dp, onClick = { page = p })
+                    p == Page.HEALTH -> GridTile(title, mod, glyph = "♡", height = 140.dp, onClick = { page = p })
+                    p == Page.NOTIFICATIONS -> GridTile(title, mod, glyph = "🔔︎", height = 140.dp, onClick = { page = p })
+                    p == Page.CARDS -> GridTile(title, mod, glyph = "▦", height = 140.dp, onClick = { page = p })
+                    else -> GridTile(title, mod, glyph = "⚙", height = 140.dp, onClick = { page = p })
                 }
+            }
+            MenuGroup("") {
+                MenuItem("☺", Palette.Dim, "My page", "Claude, appearance, permissions", last = true) { page = Page.MY_PAGE }
             }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { page = Page.HOME }) { Text("‹ Watch") }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val group = GROUPS.firstOrNull { page in it.second }?.first ?: "App"
-                IconBadge(page.glyph, groupColor(group), 44.dp)
-                Column(Modifier.padding(start = 12.dp)) {
-                    Text(page.title, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Text(page.sub, color = Palette.Dim, fontSize = 13.sp)
-                }
-            }
+            // Nothing X sub-page: a back arrow, then the title in large serif type
+            Text("←", fontSize = 26.sp, modifier = Modifier.clickable { page = parentOf(page) })
+            Text(page.title, fontSize = 32.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
             if (vm.status.isNotEmpty()) Text(vm.status, color = Palette.Dim, fontSize = 12.sp)
             if (settingsVersion >= 0) when (page) {
                 Page.NOTIFICATIONS -> NotificationsPage(vm)
@@ -178,6 +197,17 @@ fun WatchTab(
                             androidx.compose.material3.RadioButton(vm.theme == k, { vm.chooseTheme(k) })
                             Text(label)
                         }
+                    }
+                }
+                Page.DEVICE_SETTINGS -> MenuGroup("") {
+                    DEVICE_SETTINGS_PAGES.forEachIndexed { i, p ->
+                        MenuItem(p.glyph, Palette.Text, p.title, p.sub, last = i == DEVICE_SETTINGS_PAGES.lastIndex) { page = p }
+                    }
+                }
+                Page.MY_PAGE -> {
+                    MenuGroup("") {
+                        MY_PAGE_PAGES.forEach { p -> MenuItem(p.glyph, Palette.Text, p.title, p.sub) { page = p } }
+                        MenuItem("✓", Palette.Text, "Permissions & setup", "What the app is allowed to do", last = true, onClick = onOpenSetup)
                     }
                 }
                 Page.HOME -> {}
