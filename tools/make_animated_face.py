@@ -293,13 +293,18 @@ def build(template: bytes):
     for vid, length, tail, width, col, tip in HANDS:
         img = hand_image(length, tail, width, col, tip)
         hands.append(hand_widget(add(img), vid, img, tail))
+    # The watch turns hands but has never played our 0x82 frames, so the bot's corner is also an
+    # image widget driven by the seconds value (like the weekday picture): 60 crops, one per second.
+    box = (50, 200, 240, 392)
+    ticks = [add(day_frame(sec % TYPING_FRAMES).crop(box)) for sec in range(60)]
+    tick = image_widget(box[0], box[1], bytes(9) + bytes([0x12, 0]) + (60).to_bytes(3, "little"), ticks)
     if os.environ.get("BARE"):
         # Test layout copied from Prismatic Time: the animation is the first layer, no condition,
         # no background picture under it, placed at y=1 with h=464 exactly as Nothing does.
         anims = [anim_widget(0, 1, S, S - 2, typing, TYPING_MS)]
-        main.children = kids[:2] + anims + kids[3:] + hands
+        main.children = kids[:2] + anims + [tick] + kids[3:] + hands
     else:
-        main.children = kids[:3] + anims + kids[3:] + hands
+        main.children = kids[:3] + anims + [tick] + kids[3:] + hands
     relink(main)
     # always-on: the sleeping scene, still
     aod = wf.tree[1]
