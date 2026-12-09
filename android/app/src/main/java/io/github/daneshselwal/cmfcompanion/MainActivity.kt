@@ -49,7 +49,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WatchSync.schedule(applicationContext)
-        setContent { AppTheme { App() } }
+        setContent {
+            val vm: WatchViewModel = viewModel()
+            AppTheme(vm.theme) {
+                val dark = Palette.isDark
+                LaunchedEffect(dark) {
+                    val style = if (dark) androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    else androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    enableEdgeToEdge(style, style)
+                }
+                App(vm)
+            }
+        }
     }
 }
 
@@ -62,6 +73,14 @@ fun App(vm: WatchViewModel = viewModel()) {
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(0) }
     var workout by remember { mutableStateOf<WorkoutInfo?>(null) }
+    var showSetup by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(vm.askSetup) {
+        if (vm.askSetup && !io.github.daneshselwal.cmfcompanion.ui.Perms.allEssential(ctx)) showSetup = true
+        vm.askSetup = false
+    }
+    LaunchedEffect(Unit) {
+        if (vm.paired && !io.github.daneshselwal.cmfcompanion.ui.Perms.allEssential(ctx)) showSetup = true
+    }
 
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -99,6 +118,20 @@ fun App(vm: WatchViewModel = viewModel()) {
     LaunchedEffect(Unit) { vm.onOpen() }
     BackHandler(enabled = workout != null || tab != 0) { if (workout != null) workout = null else tab = 0 }
 
+    if (showSetup) {
+        BackHandler { showSetup = false }
+        Scaffold(containerColor = Palette.Bg) { pad ->
+            Box(Modifier.fillMaxSize().padding(pad)) {
+                io.github.daneshselwal.cmfcompanion.ui.SetupScreen {
+                    showSetup = false
+                    io.github.daneshselwal.cmfcompanion.phone.NotifyListener.rebind(ctx)
+                    vm.onOpen()
+                }
+            }
+        }
+        return
+    }
+
     Scaffold(
         containerColor = Palette.Bg,
         bottomBar = {
@@ -123,7 +156,7 @@ fun App(vm: WatchViewModel = viewModel()) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> TodayScreen(vm, connect, sync) {
+                0 -> TodayScreen(vm, connect, sync, { showSetup = true }) {
                     workout = it
                     tab = 1
                 }
@@ -132,7 +165,7 @@ fun App(vm: WatchViewModel = viewModel()) {
                 3 -> HealthScreen(vm, sync)
                 else -> WatchTab(
                     vm, connect, sync, { withPermissions(vm::checkWatch) },
-                    { shareSummary() }, { pickKeyFile.launch(arrayOf("*/*")) },
+                    { shareSummary() }, { pickKeyFile.launch(arrayOf("*/*")) }, { showSetup = true },
                 )
             }
         }

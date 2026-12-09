@@ -90,6 +90,7 @@ data class Message(val cmd: Cmd?, val cmd1: Int, val cmd2: Int, val payload: Byt
 class FrameDecoder(var key: ByteArray? = null, private val log: (String) -> Unit = {}) {
     private val buf = ByteArrayOutputStream()
     private val chunks = HashMap<Int, Pair<Int, ByteArrayOutputStream>>()
+    private var lastEncrypted = false
 
     fun feed(data: ByteArray): List<Message> {
         buf.write(data)
@@ -109,12 +110,19 @@ class FrameDecoder(var key: ByteArray? = null, private val log: (String) -> Unit
             val count = hb.short.toInt() and 0xFFFF
             val index = hb.short.toInt() and 0xFFFF
             val cmd2 = hb.short.toInt() and 0xFFFF
-            // Quirk (seen on a Pro 2): plaintext replies declare len = payload + 4 but omit the CRC.
-            if (bytes.size < 3 + length) break
-            val end = minOf(Frame.HEADER_SIZE + length, bytes.size)
+            // Encrypted bodies are whole AES blocks. Anything else is plaintext, and the Pro 2's
+            // plaintext frames (pair reply, watch-face replies) declare len = payload + 4 but omit
+            // the CRC (cmf-watch-utils, verified on hardware).
+            val encrypted = length > 0 && length % 16 == 0 && Cmd.fromCodes(cmd1, cmd2) !in Cmd.PLAINTEXT
+            var bodyLen = length
+            if (bytes.size < Frame.HEADER_SIZE + length) {
+                if (!encrypted && length >= 4 && bytes.size >= Frame.HEADER_SIZE + length - 4) bodyLen = length - 4 else break
+            }
+            val end = Frame.HEADER_SIZE + bodyLen
             val body = bytes.copyOfRange(Frame.HEADER_SIZE, end)
             buf.reset()
             buf.write(bytes, end, bytes.size - end)
+            lastEncrypted = encrypted
             frame(cmd1, cmd2, count, index, body)?.let(out::add)
         }
         return out
@@ -125,7 +133,7 @@ class FrameDecoder(var key: ByteArray? = null, private val log: (String) -> Unit
         val codes = (cmd1 shl 16) or cmd2
         val chunk: ByteArray = when {
             body.isEmpty() -> body
-            Frame.isEncrypted(cmd) -> {
+            lastEncrypted -> {
                 val k = key ?: return null.also { log("encrypted frame but no key") }
                 val plain = try {
                     Frame.aesDecrypt(body, k)
@@ -142,6 +150,9 @@ class FrameDecoder(var key: ByteArray? = null, private val log: (String) -> Unit
                 }
                 c
             }
+            // Plaintext: drop a trailing CRC32 if one is there.
+            body.size >= 4 && Frame.crc32le(body.copyOfRange(0, body.size - 4)).contentEquals(body.copyOfRange(body.size - 4, body.size)) ->
+                body.copyOfRange(0, body.size - 4)
             else -> body
         }
         if (count <= 1) return Message(cmd, cmd1, cmd2, chunk)

@@ -86,7 +86,28 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun pairNewWatch() = run("Pairing") { sync.pair { status = it } }
+    /** Set after pairing so the app opens the permissions walk-through. */
+    var askSetup by mutableStateOf(false)
+
+    var theme by mutableStateOf(settings.theme)
+        private set
+
+    fun setTheme(mode: String) {
+        settings.theme = mode
+        theme = mode
+    }
+
+    fun pairNewWatch() = run("Pairing") {
+        val n = sync.pair { status = it }
+        askSetup = true
+        n
+    }
+
+    fun testNotification() = run("Test notification") {
+        io.github.daneshselwal.cmfcompanion.phone.NotifyListener.sendTest()
+        resultMessage = "Test sent. Check the watch."
+        null
+    }
     fun syncNow() = run("Sync") { sync.connect(download = true) { status = it } }
     fun checkWatch() = run("Check") { sync.connect(download = false) { status = it } }
     fun findWatch() = run("Find watch") { WatchLink.findWatch(); null }

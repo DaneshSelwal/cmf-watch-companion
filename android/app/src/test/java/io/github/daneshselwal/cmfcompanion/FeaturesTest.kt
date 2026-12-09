@@ -114,3 +114,24 @@ class WatchfaceIdTest {
         assertEquals(1920449021, Features.dialId("Neon Seg"))
     }
 }
+
+class PlaintextReplyTest {
+    private fun hex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    /** Watch-face INIT_1 reply: plaintext [01], header says 5 (1 + CRC) but the CRC is left out. */
+    @Test fun watchfaceInitReplyWithoutCrc() {
+        val key = ByteArray(16) { 7 }
+        val msg = io.github.daneshselwal.cmfcompanion.protocol.FrameDecoder(key).feed(hex("f50005ffff000100010052") + byteArrayOf(1)).single()
+        assertEquals(Cmd.DATA_TRANSFER_WATCHFACE_INIT_1_REPLY, msg.cmd)
+        assertEquals(1, msg.payload.size)
+        assertEquals(1.toByte(), msg.payload[0])
+    }
+
+    /** Same reply with its CRC present: CRC is stripped. */
+    @Test fun plaintextReplyWithCrc() {
+        val body = byteArrayOf(1)
+        val frame = hex("f50005ffff000100010052") + body + io.github.daneshselwal.cmfcompanion.protocol.Frame.crc32le(body)
+        val msg = io.github.daneshselwal.cmfcompanion.protocol.FrameDecoder(ByteArray(16)).feed(frame).single()
+        assertEquals(1, msg.payload.size)
+    }
+}

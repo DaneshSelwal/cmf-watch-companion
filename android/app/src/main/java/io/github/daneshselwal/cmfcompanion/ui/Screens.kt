@@ -72,7 +72,7 @@ fun pace(secPerKm: Int?): String = if (secPerKm == null || secPerKm <= 0) "—" 
 // ---------- Today ----------
 
 @Composable
-fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, openWorkout: (WorkoutInfo) -> Unit) {
+fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, onSetup: () -> Unit, openWorkout: (WorkoutInfo) -> Unit) {
     val today = LocalDate.now(vm.zone)
     val start = vm.dayStart(today)
     val end = start + 86_400
@@ -91,6 +91,8 @@ fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, o
     ScreenColumn {
         Header("Today", dayFmt.format(today), vm, onSync)
         if (!vm.paired) ConnectCard(vm, onConnect)
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        if (vm.paired && !Perms.allEssential(ctx)) SetupBanner(onSetup)
 
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {

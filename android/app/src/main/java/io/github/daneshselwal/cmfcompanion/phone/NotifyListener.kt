@@ -22,6 +22,7 @@ class NotifyListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         WatchSync(this) // initialises WatchLink
+        AppLog.add("notification access active")
         MediaBridge.attach(this, ComponentName(this, NotifyListener::class.java))
     }
 
@@ -31,16 +32,25 @@ class NotifyListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val s = WatchSettings(this)
-        if (!s.forwardNotifications || WatchSync(this).key() == null) return
         val pkg = sbn.packageName
-        if (pkg == packageName || pkg in s.mutedApps || pkg == "android" || pkg == "com.android.systemui") return
+        if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
         val n = sbn.notification
         val isCall = n.category == Notification.CATEGORY_CALL
-        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        if (sbn.isOngoing && !isCall) return
         val category = n.category
-        if (category != null && category in SKIP_CATEGORIES) return
-        if (s.forwardOnlyWhenScreenOff && getSystemService(PowerManager::class.java).isInteractive) return
+        val skip = when {
+            !s.forwardNotifications -> "forwarding is off"
+            WatchSync(this).key() == null -> "no watch connected"
+            pkg in s.mutedApps -> "app muted"
+            n.flags and Notification.FLAG_GROUP_SUMMARY != 0 -> "group summary"
+            sbn.isOngoing && !isCall -> "ongoing"
+            category != null && category in SKIP_CATEGORIES -> "category $category"
+            s.forwardOnlyWhenScreenOff && getSystemService(PowerManager::class.java).isInteractive -> "screen is on"
+            else -> null
+        }
+        if (skip != null) {
+            if (skip != "ongoing" && skip != "group summary") AppLog.add("notification from $pkg not sent: $skip")
+            return
+        }
 
         val ex = n.extras
         val title = (ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) ?: ex.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.trim().orEmpty()
@@ -63,13 +73,28 @@ class NotifyListener : NotificationListenerService() {
         }
         val body = if (isCall) (text.ifEmpty { "Incoming call" }) else text
         val payload = Features.notification(Features.iconFor(pkg, isCall), n.`when`.takeIf { it > 0 }?.div(1000) ?: (now / 1000), shownTitle, body)
-        WatchLink.post("notification", connectIfNeeded = s.keepConnected) { c ->
+        send(payload, appName)
+    }
+
+    private fun send(payload: ByteArray, appName: String) {
+        WatchLink.post("notification ($appName)", connectIfNeeded = true) { c ->
             c.send(Cmd.APP_NOTIFICATION, payload)
-            AppLog.add("notification sent ($appName)")
+            AppLog.add("notification sent to watch ($appName)")
         }
     }
 
     companion object {
+        /** Ask Android to (re)connect our listener; it sometimes stays unbound after an update. */
+        fun rebind(ctx: android.content.Context) {
+            runCatching { requestRebind(ComponentName(ctx, NotifyListener::class.java)) }
+        }
+
+        /** Send a test notification straight to the watch. */
+        suspend fun sendTest() = WatchLink.use { c ->
+            c.send(Cmd.APP_NOTIFICATION, Features.notification(255, System.currentTimeMillis() / 1000, "CMF Companion", "Test notification: if you can read this, alerts work."))
+            AppLog.add("test notification sent to watch")
+        }
+
         private val SKIP_CATEGORIES = setOf(
             Notification.CATEGORY_PROGRESS, Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_SERVICE,
             Notification.CATEGORY_SYSTEM, Notification.CATEGORY_NAVIGATION, Notification.CATEGORY_STATUS,

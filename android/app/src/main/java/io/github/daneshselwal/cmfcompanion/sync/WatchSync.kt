@@ -38,7 +38,8 @@ data class WatchInfo(val name: String?, val battery: Int?, val charging: Boolean
 /** Key, saved watch, health monitoring switches, pairing and data download. */
 class WatchSync(context: Context) {
     private val app = context.applicationContext
-    private val keyFile = File(app.filesDir, "watch_key.txt")
+    private val legacyKeyFile = File(app.filesDir, "watch_key.txt")
+    private val keyFile = File(app.filesDir, "watch_key.enc")
     private val prefs = app.getSharedPreferences("watch", Context.MODE_PRIVATE)
     val dao = HealthDb.get(app).dao()
 
@@ -46,11 +47,22 @@ class WatchSync(context: Context) {
         WatchLink.init(app)
     }
 
-    fun key(): ByteArray? = runCatching { Auth.parseKey(keyFile.readText()) }.getOrNull()
+    /** The watch key, kept encrypted by a key that never leaves Android Keystore. */
+    fun key(): ByteArray? {
+        if (!keyFile.exists() && legacyKeyFile.exists()) {
+            // Move an old plain-text key into encrypted storage.
+            runCatching { Auth.parseKey(legacyKeyFile.readText()) }.getOrNull()?.let { saveKey(it) }
+            legacyKeyFile.delete()
+        }
+        cached?.let { if (keyFile.exists()) return it.copyOf() }
+        return runCatching { KeyVault.decrypt(keyFile.readBytes()) }.getOrNull()?.takeIf { it.size == 16 }?.also { cached = it.copyOf() }
+    }
     fun fingerprint(): String? = key()?.let { Auth.fingerprint(it) }
 
     fun saveKey(k: ByteArray) {
-        keyFile.writeText(k.joinToString("") { "%02x".format(it) } + "\n")
+        keyFile.writeBytes(KeyVault.encrypt(k))
+        cached = null
+        legacyKeyFile.delete()
     }
 
     fun savedAddress(): String? = prefs.getString("address", null)
@@ -72,6 +84,8 @@ class WatchSync(context: Context) {
     fun forget() {
         WatchLink.drop()
         keyFile.delete()
+        legacyKeyFile.delete()
+        cached = null
         prefs.edit().remove("address").remove("name").remove("battery").remove("charging").remove("firmware")
             .remove("seenAt").putBoolean("monitoringApplied", false).apply()
         AppLog.add("key and saved watch removed from this phone")
@@ -169,6 +183,7 @@ class WatchSync(context: Context) {
     fun lastFetch(): Long = prefs.getLong("lastFetch", 0)
 
     companion object {
+        @Volatile private var cached: ByteArray? = null
         private const val WORK_NAME = "hourly-watch-sync"
 
         /** Schedule (or cancel) the hourly background sync to match the auto-sync setting. */
@@ -184,5 +199,36 @@ class WatchSync(context: Context) {
                 .build()
             wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
+    }
+}
+
+/** AES-256-GCM with a non-exportable key in Android Keystore. Output: 12-byte IV + ciphertext. */
+object KeyVault {
+    private const val ALIAS = "cmf_watch_key_wrap"
+
+    private fun secret(): javax.crypto.SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getEntry(ALIAS, null) as? java.security.KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            android.security.keystore.KeyGenParameterSpec.Builder(
+                ALIAS, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
+            ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).build(),
+        )
+        return gen.generateKey()
+    }
+
+    fun encrypt(plain: ByteArray): ByteArray {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, secret())
+        return c.iv + c.doFinal(plain)
+    }
+
+    fun decrypt(blob: ByteArray): ByteArray {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, secret(), javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12))
+        return c.doFinal(blob, 12, blob.size - 12)
     }
 }

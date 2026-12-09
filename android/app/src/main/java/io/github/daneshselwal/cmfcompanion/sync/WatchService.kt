@@ -47,6 +47,7 @@ class WatchService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        io.github.daneshselwal.cmfcompanion.phone.NotifyListener.rebind(this)
         if (loop?.isActive != true) loop = scope.launch { run() }
         return START_STICKY
     }

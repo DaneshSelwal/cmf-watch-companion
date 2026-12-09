@@ -65,6 +65,7 @@ private enum class Page(val title: String, val sub: String) {
     CONTACTS("Contacts", "Favourite contacts on the watch"),
     MUSIC("Music & find phone", "Control music, ring your phone"),
     CLAUDE("Claude", "Send your health summary"),
+    APPEARANCE("Appearance", "Light, dark or follow the phone"),
     ADVANCED("Advanced", "Key, log, forget watch"),
 }
 
@@ -76,6 +77,7 @@ fun WatchTab(
     onCheck: () -> Unit,
     onShareSummary: () -> Unit,
     onPickKeyFile: () -> Unit,
+    onOpenSetup: () -> Unit,
 ) {
     var page by remember { mutableStateOf(Page.HOME) }
     BackHandler(enabled = page != Page.HOME) { page = Page.HOME }
@@ -85,8 +87,10 @@ fun WatchTab(
         if (page == Page.HOME) {
             Header("Watch", vm.info.name ?: "Not connected", vm, onSync)
             if (!vm.paired) ConnectCard(vm, onConnect) else DeviceCard(vm, onSync)
+            val ctx = LocalContext.current
+            MenuRow("Permissions & setup", if (Perms.allEssential(ctx)) "Everything allowed" else "Something still needs allowing", onOpenSetup)
             Page.entries.drop(1).forEach { p ->
-                if (vm.paired || p == Page.CLAUDE || p == Page.ADVANCED) MenuRow(p.title, p.sub) { page = p }
+                if (vm.paired || p == Page.CLAUDE || p == Page.ADVANCED || p == Page.APPEARANCE) MenuRow(p.title, p.sub) { page = p }
             }
         } else {
             TextButton(onClick = { page = Page.HOME }) { Text("‹ Watch") }
@@ -107,6 +111,14 @@ fun WatchTab(
                     OutlinedButton(onClick = onShareSummary) { Text("Send 7-day summary to Claude") }
                 }
                 Page.ADVANCED -> AdvancedPage(vm, onCheck, onPickKeyFile)
+                Page.APPEARANCE -> Panel {
+                    listOf("light" to "Light", "dark" to "Dark", "system" to "Follow the phone").forEach { (k, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { vm.setTheme(k) }, verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(vm.theme == k, { vm.setTheme(k) })
+                            Text(label)
+                        }
+                    }
+                }
                 Page.HOME -> {}
             }
         }
@@ -178,6 +190,15 @@ private fun NotificationsPage(vm: WatchViewModel) {
             Text(if (granted) "Open notification access" else "Allow notification access")
         }
         TextButton(onClick = { granted = vm.notificationAccessGranted() }) { Text("Check again") }
+        if (!granted) Text(
+            "Switch greyed out? App info → ⋮ → Allow restricted settings, then try again. (Watch → Permissions & setup walks you through it.)",
+            color = Palette.Dim, fontSize = 12.sp,
+        )
+    }
+    Panel {
+        SectionTitle("Test")
+        Text("Sends a sample alert straight to the watch. If it arrives, the watch side works.", color = Palette.Dim, fontSize = 13.sp)
+        OutlinedButton(enabled = !vm.busy, onClick = { vm.testNotification() }) { Text("Send test notification") }
     }
     MutedAppsPanel(vm)
 }
@@ -250,7 +271,7 @@ private fun AlarmsPage(vm: WatchViewModel) {
                         Modifier.size(34.dp).clip(CircleShape).background(if (on) Palette.Accent else Palette.CardHi)
                             .clickable { save(alarms.toMutableList().also { it[i] = a.copy(repeat = a.repeat xor bit) }) },
                         contentAlignment = Alignment.Center,
-                    ) { Text(label, fontSize = 12.sp, color = if (on) androidx.compose.ui.graphics.Color.Black else Palette.Dim) }
+                    ) { Text(label, fontSize = 12.sp, color = if (on) Palette.OnAccent else Palette.Dim) }
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { save(alarms.toMutableList().also { it.removeAt(i) }) }) { Text("Delete") }
@@ -499,6 +520,10 @@ private fun AdvancedPage(vm: WatchViewModel, onCheck: () -> Unit, onPickKeyFile:
     }
     Panel {
         SectionTitle("Log")
+        OutlinedButton(onClick = {
+            val text = log.reversed().joinToString("\n")
+            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share log"))
+        }) { Text("Share log") }
         log.take(120).forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Palette.Dim) }
     }
     if (confirmForget) {

@@ -31,6 +31,7 @@ class WatchSettings(context: Context) {
         set(v) { p.edit().putBoolean("dirty", v).apply() }
 
     // App behaviour (not sent to the watch)
+    var theme: String get() = p.getString("theme", "light") ?: "light"; set(v) = put("theme", v, false)
     var keepConnected: Boolean get() = bool("keepConnected", true); set(v) = put("keepConnected", v, false)
     var forwardNotifications: Boolean get() = bool("forwardNotifications", true); set(v) = put("forwardNotifications", v, false)
     var forwardOnlyWhenScreenOff: Boolean get() = bool("notifScreenOff", false); set(v) = put("notifScreenOff", v, false)
