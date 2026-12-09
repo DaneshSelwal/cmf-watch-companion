@@ -145,7 +145,6 @@ private fun DeviceCard(vm: WatchViewModel, onSync: () -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = !vm.busy, onClick = onSync) { Text("Sync now") }
             OutlinedButton(enabled = !vm.busy, onClick = { vm.findWatch() }) { Text("Find watch") }
         }
         Toggle("Stay connected", "Needed for notifications, music and find phone (like Nothing X)", vm.settings.keepConnected) { vm.setKeepConnected(it) }

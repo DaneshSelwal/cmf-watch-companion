@@ -55,18 +55,7 @@ fun ClaudePage(vm: WatchViewModel) {
                 val last = ClaudeLink.lastUpload(ctx)
                 KeyValue("Last upload", if (last == 0L) "never" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(last * 1000)))
                 ClaudeLink.lastResult(ctx).takeIf { it.isNotEmpty() }?.let { Text(it, color = Palette.Dim, fontSize = 12.sp) }
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        busy = true
-                        scope.launch {
-                            val r = ClaudeLink.upload(ctx, vm.dao)
-                            busy = false
-                            Toast.makeText(ctx, r.fold({ it }, { "Upload failed: ${it.message}" }), Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent, contentColor = Palette.OnAccent),
-                ) { Text(if (busy) "Uploading…" else "Upload now") }
+                Text("Uploads happen automatically after each sync.", color = Palette.Dim, fontSize = 12.sp)
             }
         }
 

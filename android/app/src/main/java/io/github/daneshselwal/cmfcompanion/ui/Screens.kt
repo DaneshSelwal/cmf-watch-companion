@@ -383,12 +383,9 @@ fun Header(title: String, subtitle: String, vm: WatchViewModel, onSync: () -> Un
             Text(title, fontSize = 32.sp, fontWeight = FontWeight.Bold)
             Text(subtitle, color = Palette.Dim, fontSize = 13.sp)
         }
-        if (vm.paired) {
-            if (vm.busy) {
-                CircularProgressIndicator(Modifier.size(28.dp), color = Palette.Accent, strokeWidth = 3.dp)
-            } else {
-                OutlinedButton(onClick = onSync) { Text("Sync") }
-            }
+        // Syncing is automatic (on open and in the background), so there is no button, only progress.
+        if (vm.paired && vm.busy) {
+            CircularProgressIndicator(Modifier.size(28.dp), color = Palette.Accent, strokeWidth = 3.dp)
         }
     }
     if (vm.status.isNotEmpty()) Text(vm.status, color = Palette.Dim, fontSize = 12.sp)

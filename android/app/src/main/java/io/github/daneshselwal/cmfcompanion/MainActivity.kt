@@ -117,7 +117,12 @@ fun App(vm: WatchViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     val sync = { withPermissions(vm::syncNow) }
     val connect = { withPermissions(vm::pairNewWatch) }
-    LaunchedEffect(Unit) { vm.onOpen() }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) vm.onOpen() }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
     BackHandler(enabled = workout != null || tab != 0) { if (workout != null) workout = null else tab = 0 }
 
     if (showSetup) {

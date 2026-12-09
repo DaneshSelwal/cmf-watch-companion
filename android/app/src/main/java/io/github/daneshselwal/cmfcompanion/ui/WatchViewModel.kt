@@ -224,11 +224,18 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** On app open: start the stay-connected service, or sync if the watch hasn't been seen for 15 min. */
+    /** Called every time the app comes to the front: sync if it's been a few minutes. */
     fun onOpen() {
         if (!paired || !sync.hasBlePermission()) return
         WatchService.start(getApplication())
-        val last = info.seenAt ?: 0
-        if (!settings.keepConnected && System.currentTimeMillis() / 1000 - last > 15 * 60) syncNow()
+        val now = System.currentTimeMillis() / 1000
+        if (!busy && now - sync.lastFetch() > 5 * 60) {
+            syncNow() // also uploads to the Claude connector when linked
+        } else if (io.github.daneshselwal.cmfcompanion.ai.ClaudeLink.isLinked(getApplication()) &&
+            now - io.github.daneshselwal.cmfcompanion.ai.ClaudeLink.lastUpload(getApplication()) > 30 * 60
+        ) {
+            viewModelScope.launch { io.github.daneshselwal.cmfcompanion.ai.ClaudeLink.upload(getApplication(), dao) }
+        }
     }
 
     fun refreshInfo() {
