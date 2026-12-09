@@ -113,6 +113,7 @@ class WatchfaceIdTest {
         assertEquals(450857388, Features.dialId("Ember Pixel"))
         assertEquals(359515389, Features.dialId("Arctic"))
         assertEquals(1920449021, Features.dialId("Neon Seg"))
+        assertEquals(820821533, Features.dialId("Claude Day"))
     }
 }
 

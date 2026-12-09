@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher
 import io.github.daneshselwal.cmfcompanion.protocol.WatchAlarm
+import io.github.daneshselwal.cmfcompanion.sync.WatchLink
 import io.github.daneshselwal.cmfcompanion.protocol.WatchContact
 
 private enum class Page(val title: String, val sub: String) {
@@ -307,7 +308,8 @@ private fun FacesPage(vm: WatchViewModel) {
             f to preview
         }
     }
-    val onWatch = vm.facesOnWatch()
+    val faceListVersion by WatchLink.faceListVersion.collectAsState()
+    val onWatch = remember(faceListVersion, vm.busy) { vm.facesOnWatch() }
     var confirmDelete by remember { mutableStateOf<WatchViewModel.FaceOnWatch?>(null) }
     Panel {
         SectionTitle("Faces on your watch")

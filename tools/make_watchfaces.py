@@ -384,15 +384,115 @@ def bg_sunset(theme):
     return im
 
 
+# ---------------------------------------------------------------- Claude mascot (our own pixel drawing)
+
+CLAWD = [
+    ".###########.",
+    ".###########.",
+    ".###########.",
+    "##E#######E##",
+    "#############",
+    ".###########.",
+    ".###########.",
+    ".###########.",
+    ".#.#.....#.#.",
+    ".#.#.....#.#.",
+]
+CLAUDE_ORANGE = (217, 119, 87, 255)
+
+
+def clawd(pose: str, u: int, body=CLAUDE_ORANGE, eye=(25, 22, 20, 255)) -> Image.Image:
+    """Pixel mascot, u px per cell. pose: 'jump' (legs tucked, arms up a row) or 'sleep' (eyes shut, sitting)."""
+    rows = [r for r in CLAWD]
+    if pose == "jump":
+        rows = rows[:8] + [".#.#.....#.#."]            # short legs mid-air
+        rows[2], rows[3] = "##E#######E##", "#############"  # arms raised one row
+        rows[4] = ".###########."
+    if pose == "sleep":
+        rows = rows[:8]                                 # sitting: no legs
+    im = Image.new("RGBA", (13 * u, len(rows) * u), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            if ch == "#" or ch == "E":
+                d.rectangle([x * u, y * u, (x + 1) * u - 1, (y + 1) * u - 1], fill=body)
+            if ch == "E":
+                if pose == "sleep":   # closed eye: a short dark line
+                    d.rectangle([x * u, y * u + u * 6 // 10, (x + 1) * u - 1, y * u + u * 8 // 10], fill=eye)
+                else:
+                    d.rectangle([x * u, y * u, (x + 1) * u - 1, (y + 1) * u - 1], fill=eye)
+    return im
+
+
+def _hills(d, near, far):
+    d.polygon([(0, 466), (0, 392), (90, 378), (170, 398), (260, 372), (360, 396), (466, 380), (466, 466)], fill=far)
+    d.polygon([(0, 466), (0, 418), (120, 404), (230, 424), (340, 408), (466, 426), (466, 466)], fill=near)
+
+
+def _gradient(stops):
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 255))
+    px = im.load()
+    for y in range(S):
+        t = y / (S - 1)
+        for i in range(len(stops) - 1):
+            if stops[i][0] <= t <= stops[i + 1][0]:
+                a, b = stops[i], stops[i + 1]
+                k = (t - a[0]) / (b[0] - a[0])
+                col = tuple(int(a[1][j] + (b[1][j] - a[1][j]) * k) for j in range(3))
+                break
+        for x in range(S):
+            px[x, y] = col + (255,)
+    return im
+
+
+def bg_claude_day(theme):
+    """Morning: near-white sky warming to peach, soft hills, the mascot mid-jump where the sun was."""
+    im = _gradient([(0.0, (255, 255, 255)), (0.55, (253, 248, 240)), (0.85, (250, 226, 205)), (1.0, (244, 205, 178))])
+    d = ImageDraw.Draw(im)
+    _hills(d, (226, 170, 140, 255), (238, 196, 170, 255))
+    # shadow on the hill, motion lines under the jumping mascot
+    d.ellipse([78, 392, 146, 402], fill=(205, 150, 122, 255))
+    for x in (92, 112, 132):
+        d.line([(x, 368), (x, 380)], fill=(214, 160, 132, 255), width=3)
+    im.alpha_composite(clawd("jump", 8), (60, 286))
+    return im
+
+
+def bg_claude_night(theme):
+    """Night: deep blue sky, stars, a crescent moon, the mascot asleep on the hill."""
+    im = _gradient([(0.0, (6, 8, 22)), (0.6, (16, 18, 44)), (0.9, (34, 30, 66)), (1.0, (46, 36, 74))])
+    d = ImageDraw.Draw(im)
+    import random
+    rnd = random.Random(7)
+    for _ in range(70):
+        x, y = rnd.randrange(30, 436), rnd.randrange(30, 360)
+        if 50 <= y <= 215 and 50 <= x <= 416:   # keep stars out of the time
+            continue
+        r = rnd.choice([1, 1, 1, 2])
+        c = rnd.randrange(150, 255)
+        d.ellipse([x - r / 2, y - r / 2, x + r / 2, y + r / 2], fill=(c, c, min(255, c + 20), 255))
+    d.ellipse([92, 58, 132, 98], fill=(250, 236, 200, 255))
+    d.ellipse([104, 52, 142, 90], fill=(10, 12, 30, 255))
+    _hills(d, (22, 20, 44, 255), (32, 28, 58, 255))
+    im.alpha_composite(clawd("sleep", 8, body=(196, 104, 76, 255)), (60, 330))
+    for (x, y, sz) in ((122, 296, 16), (136, 270, 22), (152, 238, 28)):
+        d.text((x, y), "z", font=font("avenir", sz), fill=(170, 170, 210, 255))
+    return im
+
+
 THEMES = [
     {"name": "Ember Pixel", "accent": rgba("#FF5A1F"), "text": rgba("#FFFFFF"), "dim": rgba("#7A3A22"),
      "digits": "pixel", "bg": bg_ember},
     {"name": "Arctic", "accent": rgba("#6FD3FF"), "text": rgba("#EAF6FF"), "dim": rgba("#3D6378"),
      "digits": "font:din", "bg": bg_arctic},
-    {"name": "Neon Seg", "accent": rgba("#B6FF3B"), "text": rgba("#E8FFD0"), "dim": rgba("#3E5A1A"),
+    {"name": "Neon Grid", "accent": rgba("#B6FF3B"), "text": rgba("#E8FFD0"), "dim": rgba("#3E5A1A"),
      "digits": "seg", "bg": bg_neon},
     {"name": "Sunset", "accent": rgba("#FFB347"), "text": rgba("#FFFFFF"), "dim": rgba("#6E4A2A"),
      "digits": "font:futura", "bg": bg_sunset},
+    {"name": "Claude Day", "accent": CLAUDE_ORANGE, "text": rgba("#2A2420"), "dim": rgba("#9C8576"),
+     "digits": "font:futura", "bg": bg_claude_day, "aod": rgba("#C9C2BC"), "aod_acc": rgba("#D98F70")},
+    {"name": "Claude Night", "accent": rgba("#F0A07C"), "text": rgba("#ECEBF5"), "dim": rgba("#7C7AA8"),
+     "digits": "font:futura", "bg": bg_claude_night},
 ]
 
 # ---------------------------------------------------------------- template slots
@@ -449,8 +549,8 @@ def make_face(template: bytes, theme) -> tuple[bytes, Image.Image]:
     for k, i in enumerate(range(82, 89)):                      # stat icons
         put(i, tint(stat_icon(STAT_KINDS[k], R[i].w, R[i].h), txt))
     # always-on: dimmer copies
-    aod = tuple(int(c * 0.55) for c in txt[:3]) + (255,)
-    aod_acc = tuple(int(c * 0.6) for c in acc[:3]) + (255,)
+    aod = theme.get("aod") or tuple(int(c * 0.55) for c in txt[:3]) + (255,)
+    aod_acc = theme.get("aod_acc") or tuple(int(c * 0.6) for c in acc[:3]) + (255,)
     for k in range(10):
         put(90 + k, digit(theme, str(k), R[90 + k].w, R[90 + k].h, aod))
     for k, day in enumerate(DAYS):
@@ -533,7 +633,7 @@ def main():
             W.lz4_decompress(r.data, W.raw_size(r.cf, r.w, r.h))
         print(f"{fn}: {len(blob)} bytes, name {w2.name!r}, id {W.dial_id(w2.name)}")
         previews.append(preview)
-    sheet = Image.new("RGBA", (S * 2 + 20, S * 2 + 20), (40, 40, 40, 255))
+    sheet = Image.new("RGBA", (S * 2 + 20, (S + 20) * ((len(previews) + 1) // 2)), (40, 40, 40, 255))
     for k, p in enumerate(previews):
         sheet.alpha_composite(p, ((k % 2) * (S + 20), (k // 2) * (S + 20)))
     sheet.save(os.path.join(out, "all_faces.png"))

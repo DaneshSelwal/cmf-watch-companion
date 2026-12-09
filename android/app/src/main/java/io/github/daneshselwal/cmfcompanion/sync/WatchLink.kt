@@ -120,6 +120,7 @@ object WatchLink {
         }
         c.onEvent = { m -> handleEvent(m) }
         c.onBattery = { b -> WatchSync(app).saveBattery(b.level, b.charging) }
+        c.onFaceList = { p -> storeFaceList(p) }
     }
 
     private fun handleEvent(m: Message) {
@@ -149,14 +150,32 @@ object WatchLink {
 
     /** Store the watch's installed-face list (0xA055) if it sent one on this link. */
     fun rememberFaceList(c: WatchConnection) {
-        val p = c.seen["UNKNOWN ffff/a055"] ?: return
-        val hex = p.joinToString("") { "%02x".format(it) }
-        WatchSettings(app).faceListHex = hex
-        io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(p)?.let {
-            WatchSettings(app).watchFaceIds = it.ids
-            AppLog.add("watch faces listed: ${it.count} of capacity ${it.capacity}, ids ${it.ids}")
-        }
+        c.seen["UNKNOWN ffff/a055"]?.let { storeFaceList(it) }
     }
+
+    /**
+     * Saves the watch's face list. Firmware 1.0.0.73 also lists faces added from a phone, so when
+     * the list contains any of ours, it is the truth: faces of ours that are missing were removed.
+     */
+    fun storeFaceList(p: ByteArray) {
+        val list = io.github.daneshselwal.cmfcompanion.protocol.FaceList.parse(p) ?: return
+        val s = WatchSettings(app)
+        s.faceListHex = p.joinToString("") { "%02x".format(it) }
+        s.watchFaceIds = list.ids
+        val ours = s.installedFaces
+        if (ours.values.any { it.toLong() in list.ids }) {
+            val kept = ours.filterValues { it.toLong() in list.ids }
+            if (kept.size != ours.size) {
+                AppLog.add("faces no longer on the watch: ${(ours - kept.keys).keys}")
+                s.installedFaces = kept
+            }
+        }
+        AppLog.add("watch faces listed: ${list.count} of capacity ${list.capacity}, ids ${list.ids}")
+        faceListVersion.value++
+    }
+
+    /** Bumped when the face list changes, so screens refresh. */
+    val faceListVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     /** Send watch settings that changed (or all of them with [force]). */
     suspend fun pushSettings(c: WatchConnection, force: Boolean) {

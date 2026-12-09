@@ -134,6 +134,12 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun facesOnWatch(): List<FaceOnWatch> {
+        val names = settings.installedFaces.entries.associate { it.value.toLong() to it.key }
+        val ids = settings.watchFaceIds
+        // The watch's own list includes our faces on this firmware: then show exactly what it has.
+        if (ids.isNotEmpty() && names.keys.any { it in ids }) {
+            return ids.map { FaceOnWatch(it, names[it] ?: "Watch face #$it", it in names) }
+        }
         val ours = settings.installedFaces.map { (n, id) -> FaceOnWatch(id.toLong(), n, true) }
         val ourIds = ours.map { it.id }.toSet()
         return ours + settings.watchFaceIds.filter { it !in ourIds }.map { FaceOnWatch(it, "Watch face #$it", false) }

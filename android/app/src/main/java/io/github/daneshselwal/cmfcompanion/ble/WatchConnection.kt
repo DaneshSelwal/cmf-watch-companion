@@ -85,6 +85,9 @@ class WatchConnection(private val context: Context, private val log: (String) ->
     /** Latest payload of every message type the watch sent on this link (for the report and face list). */
     val seen = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
+    /** The installed-face list (0xA055) whenever the watch sends it (after auth and after face changes). */
+    var onFaceList: ((ByteArray) -> Unit)? = null
+
     /** Sees every decoded message (channel name, message) before routing. Used by the watch report. */
     var onAnyMessage: ((String, Message) -> Unit)? = null
 
@@ -137,6 +140,7 @@ class WatchConnection(private val context: Context, private val log: (String) ->
             }
             decoder.feed(value).forEach { m ->
                 seen[m.name] = m.payload
+                if (m.cmd1 == 0xffff && m.cmd2 == 0xa055) onFaceList?.invoke(m.payload)
                 onAnyMessage?.invoke(if (c.uuid == Uuids.CMD_READ) "cmd" else "data", m)
                 // The watch pushes BATTERY (level, charging) on its own; keep the latest, don't queue it.
                 when (m.cmd) {
