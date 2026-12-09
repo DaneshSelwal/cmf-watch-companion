@@ -140,6 +140,10 @@ abstract class HealthDao {
     @Query("SELECT * FROM raw_record WHERE type LIKE 'WORKOUT_V%' OR type = 'WORKOUT_HC'")
     abstract suspend fun workoutList(): List<RawRow>
 
+    /** Health Connect workouts are re-read on every import; clear the old copies first. */
+    @Query("DELETE FROM raw_record WHERE type = 'WORKOUT_HC'")
+    abstract suspend fun clearHcWorkouts()
+
     @Query("SELECT * FROM gps WHERE ts >= :from AND ts <= :to ORDER BY ts")
     abstract suspend fun gpsBetween(from: Long, to: Long): List<GpsRow>
 

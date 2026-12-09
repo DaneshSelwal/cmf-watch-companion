@@ -141,6 +141,7 @@ object HealthConnectImport {
         // so every workout screen and the Claude upload treat them the same way.
         val sessions = runCatching { readAll(client, ExerciseSessionRecord::class, from, to) }.getOrDefault(emptyList())
         val now = System.currentTimeMillis() / 1000
+        if (sessions.isNotEmpty()) dao.clearHcWorkouts()
         dao.raw(sessions.map { e ->
             val a = e.startTime.epochSecond; val b = e.endTime.epochSecond
             fun inside(t: Long) = t in a..b

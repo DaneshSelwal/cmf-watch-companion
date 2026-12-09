@@ -438,8 +438,11 @@ class WatchConnection(private val context: Context, private val log: (String) ->
                         log("could not parse ${m.name}: ${e.message}; kept raw")
                         listOf(RawRecord(m.name, m.payload))
                     }
-                    if (parsed == null) log("(ignored ${m.name}, ${m.payload.size} B)")
-                    else {
+                    if (parsed == null) {
+                        // Unknown message inside the data stream: keep it raw (the watch may not send it twice).
+                        log("(kept raw ${m.name}, ${m.payload.size} B)")
+                        if (m.payload.size >= 8) records += RawRecord(m.name, m.payload)
+                    } else {
                         records += parsed
                         onProgress(records.size)
                     }
