@@ -228,6 +228,21 @@ class Watchface:
         h = bytearray(self.header)
         h[8:0x17] = b + bytes(15 - len(b))
         self.header = bytes(h)
+        # The layout also names the face (node 0x86 under each screen, as in Prismatic Time). The
+        # watch seems to key its picture cache on it, so a face keeping its template's name there
+        # can show another face's pictures. Same length, so the tree size is unchanged.
+        full = name.encode()
+        for top in self.tree:
+            kids = top.children or []
+            before = b"".join(bytes([c.tag]) + struct.pack("<H", len(c.value)) + c.value for c in kids)
+            changed = False
+            for c in kids:
+                if c.tag == 0x86:
+                    n = len(c.value)
+                    c.value = full[:n - 1] + bytes(n - min(len(full), n - 1))
+                    changed = True
+            if changed and before == top.value:
+                top.value = b"".join(bytes([c.tag]) + struct.pack("<H", len(c.value)) + c.value for c in kids)
 
     def set_image(self, index: int, img, cf: int | None = None):
         r = self.resources[index]

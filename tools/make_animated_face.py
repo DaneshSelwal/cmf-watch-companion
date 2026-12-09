@@ -186,7 +186,7 @@ def jpeg(img: Image.Image) -> bytes:
     return b.getvalue()
 
 
-THEME = {"name": "Claude Life", "accent": ORANGE, "text": M.rgba("#E0875F"), "dim": M.rgba("#958BA6"),
+THEME = {"name": "Claude Desk", "accent": ORANGE, "text": M.rgba("#E0875F"), "dim": M.rgba("#958BA6"),
          "digits": "font:futura", "bg": bg_night, "aod": M.rgba("#8C88A8"), "aod_acc": M.rgba("#C07A5C")}
 
 
@@ -281,9 +281,9 @@ def main():
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
     blob, wf, day, night = build(template)
-    open(os.path.join(out, "ClaudeLife.bin"), "wb").write(blob)
-    day.save(os.path.join(out, "ClaudeLife.png"))
-    night.save(os.path.join(out, "ClaudeLife_night.png"))
+    open(os.path.join(out, "ClaudeDesk.bin"), "wb").write(blob)
+    day.save(os.path.join(out, "ClaudeDesk.png"))
+    night.save(os.path.join(out, "ClaudeDesk_night.png"))
     w2 = W.parse(blob)
     import io
     for r in w2.resources:
@@ -291,11 +291,11 @@ def main():
             Image.open(io.BytesIO(r.data)).load()
         else:
             W.lz4_decompress(r.data, W.raw_size(r.cf, r.w, r.h))
-    print(f"ClaudeLife.bin: {len(blob)} bytes, {len(w2.resources)} pictures, id {W.dial_id(w2.name)}")
+    print(f"ClaudeDesk.bin: {len(blob)} bytes, {len(w2.resources)} pictures, id {W.dial_id(w2.name)}")
     # animated previews at the real frame timing
     for name, fr, count, ms in (("day", day_frame, TYPING_FRAMES, TYPING_MS), ("night", night_frame, SLEEP_FRAMES, SLEEP_MS)):
         frames = [M.render_preview(wf, THEME, fr(s)).convert("RGB").resize((300, 300), Image.LANCZOS) for s in range(count)]
-        frames[0].save(os.path.join(out, f"ClaudeLife_{name}.gif"), save_all=True, append_images=frames[1:], duration=ms, loop=0)
+        frames[0].save(os.path.join(out, f"ClaudeDesk_{name}.gif"), save_all=True, append_images=frames[1:], duration=ms, loop=0)
 
 
 if __name__ == "__main__":
