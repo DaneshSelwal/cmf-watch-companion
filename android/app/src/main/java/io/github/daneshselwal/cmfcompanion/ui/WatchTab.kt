@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -278,9 +281,41 @@ private fun FacesPage(vm: WatchViewModel) {
             if (bytes != null && bytes.size < 8_000_000) pending = bytes else error = "Couldn't read that file (or it is larger than 8 MB)."
         }
     }
+    val faces = remember {
+        runCatching { ctx.assets.list("faces")?.filter { it.endsWith(".bin") }?.sorted() }.getOrNull().orEmpty().map { f ->
+            val preview = runCatching {
+                ctx.assets.open("faces/${f.removeSuffix(".bin")}.png").use { android.graphics.BitmapFactory.decodeStream(it).asImageBitmap() }
+            }.getOrNull()
+            f to preview
+        }
+    }
+    if (faces.isNotEmpty()) {
+        Panel {
+            SectionTitle("Made for you")
+            faces.chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { (file, preview) ->
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (preview != null) {
+                                Image(preview, file, Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape))
+                            }
+                            val bytes = remember(file) { ctx.assets.open("faces/$file").use { it.readBytes() } }
+                            val name = io.github.daneshselwal.cmfcompanion.protocol.Features.checkWatchface(bytes)?.name ?: file
+                            Text(name, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                            OutlinedButton(enabled = !vm.busy && vm.faceProgress == null, onClick = { error = null; pending = bytes }) {
+                                Text(if (name in vm.settings.installedFaces) "Reinstall" else "Install")
+                            }
+                        }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            Text("Drawn for this app. Time, date, steps, distance, heart rate and weather; dimmer always-on mode.", color = Palette.Dim, fontSize = 12.sp)
+        }
+    }
     Panel {
         Text(
-            "Install a CMF Watch Pro 2 watch-face file (.bin). The app checks the file's structure and checksums first, " +
+            "Or install your own CMF Watch Pro 2 watch-face file (.bin). The app checks the file's structure and checksums first, " +
                 "so firmware or other files are never sent.",
             color = Palette.Dim, fontSize = 13.sp,
         )

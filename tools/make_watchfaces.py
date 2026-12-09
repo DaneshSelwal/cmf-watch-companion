@@ -2,13 +2,13 @@
 
 Takes a digital watch face that is known to load on the watch (the layout:
 time, date, weather, three stat rows, always-on screen) and redraws its
-pictures in our own designs: digits, labels, backgrounds and previews are drawn
-here from scratch; the small weather / stat icons are recoloured.
+pictures in our own designs: every picture (digits, labels, icons, backgrounds,
+previews) is drawn here from scratch; only the widget layout is kept.
 
     python tools/make_watchfaces.py TEMPLATE.bin OUT_DIR
 
-The template is not part of this repo (it's Nothing's file); neither are the
-outputs, which keep its layout. Needs Pillow and lz4.
+The template is not part of this repo (it's Nothing's file). The outputs are
+bundled in the app (android/app/src/main/assets/faces). Needs Pillow and lz4.
 """
 from __future__ import annotations
 
@@ -184,6 +184,125 @@ def tint(img: Image.Image, color) -> Image.Image:
     return out
 
 
+
+# ---------------------------------------------------------------- our own icons (drawn at 4x, white)
+
+def _canvas(w, h):
+    return Image.new("RGBA", (w * 4, h * 4), (0, 0, 0, 0))
+
+
+def _done(im, w, h):
+    return im.resize((w, h), Image.LANCZOS)
+
+
+def _sun(d, cx, cy, r, rays=True):
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="white")
+    if rays:
+        for k in range(8):
+            a = math.radians(k * 45)
+            d.line([(cx + (r + 10) * math.cos(a), cy + (r + 10) * math.sin(a)),
+                    (cx + (r + 22) * math.cos(a), cy + (r + 22) * math.sin(a))], fill="white", width=8)
+
+
+def _cloud(d, x, y, s=1.0, fill="white"):
+    def e(a, b, c, dd):
+        d.ellipse([x + a * s, y + b * s, x + c * s, y + dd * s], fill=fill)
+    e(0, 40, 60, 100); e(30, 14, 100, 84); e(70, 36, 124, 100)
+    d.rectangle([x + 30 * s, y + 60 * s, x + 100 * s, y + 100 * s], fill=fill)
+
+
+def _moon(d, cx, cy, r):
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="white")
+    d.ellipse([cx - r + r * 0.7, cy - r - r * 0.25, cx + r + r * 0.7, cy + r - r * 0.25], fill=(0, 0, 0, 0))
+
+
+def weather_icon(code, w=40, h=40):
+    im = _canvas(w, h)
+    d = ImageDraw.Draw(im)
+    if code == 1 or code == 19:
+        _sun(d, 80, 80, 30 if code == 1 else 36, rays=True)
+    elif code == 2:
+        _sun(d, 104, 54, 22, rays=False); _cloud(d, 12, 40, 1.0)
+    elif code == 3:
+        _cloud(d, 18, 26, 1.0)
+    elif code in (4, 14):
+        _cloud(d, 18, 6, 1.0)
+        for x in (44, 80, 116):
+            if code == 14 and x == 80:
+                d.ellipse([x - 9, 124, x + 9, 142], fill="white")
+            else:
+                d.line([(x, 118), (x - 10, 148)], fill="white", width=9)
+    elif code == 5 or code == 11:
+        for k in range(3):
+            a = math.radians(k * 60)
+            d.line([(80 - 56 * math.cos(a), 80 - 56 * math.sin(a)), (80 + 56 * math.cos(a), 80 + 56 * math.sin(a))], fill="white", width=10)
+        d.ellipse([70, 70, 90, 90], fill="white")
+    elif code in (6, 25, 22):
+        if code == 22:
+            _moon(d, 50, 50, 30)
+        for k, y in enumerate((70, 98, 126) if code == 22 else (44, 72, 100, 128)):
+            d.rounded_rectangle([20 + (k % 2) * 16, y, 140 - (k % 2) * 8, y + 12], radius=6, fill="white")
+    elif code == 9:
+        d.polygon([(92, 8), (40, 92), (76, 92), (60, 152), (124, 60), (86, 60), (108, 8)], fill="white")
+    elif code == 20:
+        d.rounded_rectangle([66, 14, 94, 110], radius=14, fill="white")
+        d.ellipse([52, 96, 108, 152], fill="white")
+        d.rectangle([74, 30, 86, 100], fill=(0, 0, 0, 0))
+    elif code == 21:
+        for y, ln in ((50, 110), (82, 130), (114, 90)):
+            d.line([(16, y), (16 + ln, y)], fill="white", width=10)
+            d.arc([ln - 4, y - 24, ln + 28, y + 4], 180, 90, fill="white", width=10) if y != 82 else None
+    elif code == 23:
+        _moon(d, 76, 80, 50)
+    elif code == 24:
+        _moon(d, 56, 50, 34); _cloud(d, 30, 50, 0.95)
+    elif code == 26:
+        _sun(d, 56, 56, 26, rays=True); _cloud(d, 34, 56, 0.9)
+    else:  # no data
+        d.rounded_rectangle([50, 74, 110, 86], radius=6, fill="white")
+    return _done(im, w, h)
+
+
+def stat_icon(kind, w=40, h=40):
+    im = _canvas(w, h)
+    d = ImageDraw.Draw(im)
+    if kind == "distance":   # map pin
+        d.ellipse([44, 12, 116, 84], fill="white"); d.polygon([(48, 64), (112, 64), (80, 150)], fill="white")
+        d.ellipse([66, 34, 94, 62], fill=(0, 0, 0, 0))
+    elif kind == "steps":    # two footprints
+        for ox, oy in ((30, 20), (86, 60)):
+            d.ellipse([ox, oy, ox + 40, oy + 60], fill="white")
+            d.ellipse([ox + 6, oy + 66, ox + 34, oy + 90], fill="white")
+    elif kind == "heart":
+        d.ellipse([16, 28, 84, 96], fill="white"); d.ellipse([76, 28, 144, 96], fill="white")
+        d.polygon([(20, 76), (140, 76), (80, 142)], fill="white")
+    elif kind == "kcal":     # flame
+        d.ellipse([36, 60, 124, 148], fill="white")
+        d.polygon([(40, 104), (80, 8), (120, 104)], fill="white")
+        d.ellipse([62, 100, 98, 136], fill=(0, 0, 0, 0))
+    elif kind == "battery":
+        d.rounded_rectangle([20, 46, 128, 114], radius=12, outline="white", width=10)
+        d.rectangle([128, 66, 142, 94], fill="white"); d.rectangle([36, 62, 92, 98], fill="white")
+    elif kind == "stand":
+        d.ellipse([66, 10, 94, 38], fill="white")
+        d.line([(80, 46), (80, 104)], fill="white", width=16)
+        d.line([(30, 56), (130, 56)], fill="white", width=12)
+        d.line([(80, 100), (58, 150)], fill="white", width=12); d.line([(80, 100), (102, 150)], fill="white", width=12)
+    elif kind == "air":      # three wavy lines
+        for y in (46, 80, 114):
+            d.arc([20, y - 14, 80, y + 14], 180, 360, fill="white", width=10)
+            d.arc([76, y - 14, 136, y + 14], 0, 180, fill="white", width=10)
+    return _done(im, w, h)
+
+
+STAT_KINDS = ["distance", "steps", "heart", "kcal", "battery", "stand", "air"]   # resources 82..88
+
+
+def highlight_bar(w, h, color):
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle([1, 1, w - 2, h - 2], radius=h // 2 - 1, outline=color, width=2)
+    return im
+
 # ---------------------------------------------------------------- backgrounds
 
 S = 466
@@ -322,13 +441,13 @@ def make_face(template: bytes, theme) -> tuple[bytes, Image.Image]:
     put(30, digit(theme, ":", R[30].w, R[30].h, acc))
     for k, ch in enumerate(WEATHER_DIGITS):                    # weather temperature
         put(31 + k, digit(theme, ch, R[31 + k].w, R[31 + k].h, txt))
-    for i in range(43, 70):                                    # weather icons: recolour
-        put(i, tint(R[i].image(), acc))
+    for i in range(43, 70):                                    # weather icons, index = CMF code
+        put(i, tint(weather_icon(i - 43, R[i].w, R[i].h), acc))
     for i, text in UNITS.items():                              # units
         put(i, label(theme, text, R[i].w, R[i].h, dim if text not in (".", "-", ",") else txt))
-    put(81, tint(R[81].image(), acc))                         # complication highlight
-    for i in range(82, 89):                                    # stat icons: recolour
-        put(i, tint(R[i].image(), txt))
+    put(81, highlight_bar(R[81].w, R[81].h, acc))              # complication highlight
+    for k, i in enumerate(range(82, 89)):                      # stat icons
+        put(i, tint(stat_icon(STAT_KINDS[k], R[i].w, R[i].h), txt))
     # always-on: dimmer copies
     aod = tuple(int(c * 0.55) for c in txt[:3]) + (255,)
     aod_acc = tuple(int(c * 0.6) for c in acc[:3]) + (255,)
@@ -418,6 +537,12 @@ def main():
     for k, p in enumerate(previews):
         sheet.alpha_composite(p, ((k % 2) * (S + 20), (k // 2) * (S + 20)))
     sheet.save(os.path.join(out, "all_faces.png"))
+    ic = Image.new("RGBA", (40 * 9 + 80, 50 * 4), (40, 40, 40, 255))
+    for code in range(27):
+        ic.alpha_composite(weather_icon(code), ((code % 9) * 50, (code // 9) * 50))
+    for k, kind in enumerate(STAT_KINDS):
+        ic.alpha_composite(stat_icon(kind), (k * 50, 150))
+    ic.resize((ic.width * 3, ic.height * 3), Image.NEAREST).save(os.path.join(out, "icons.png"))
 
 
 if __name__ == "__main__":
