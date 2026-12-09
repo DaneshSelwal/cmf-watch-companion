@@ -112,13 +112,13 @@ def code_bits(d, s, n):
         d.text((x, y), sym, font=f, fill=col + (a,))
 
 
-def zs(d, s, n):
+def zs(d, s, n, x0=126, y0=290):
     """Three z's that float up from the sleeper, grow, and fade away."""
     for k in range(3):
         t = ((s + k * n / 3) % n) / n
         size = 14 + int(18 * t)
-        x = 126 + int(40 * t) + k * 3
-        y = 290 - int(80 * t)
+        x = x0 + int(40 * t) + k * 3
+        y = y0 - int(80 * t)
         a = int(255 * min(1.0, 5 * t) * (1 - t) ** 0.7)
         d.text((x, y), "z", font=M.font("avenir", size), fill=(200, 200, 240, a))
 
@@ -180,16 +180,37 @@ def day_frame(s: int, dark: bool = False) -> Image.Image:
     return im
 
 
+def bed(d):
+    """A small wooden bed seen from the side: headboard on the left, mattress, legs."""
+    wood, wood2 = (150, 106, 80), (120, 84, 64)
+    d.rounded_rectangle([58, 300, 70, 386], radius=4, fill=wood)            # headboard
+    d.rounded_rectangle([222, 334, 232, 386], radius=4, fill=wood)          # footboard
+    d.rectangle([62, 356, 230, 368], fill=wood2)                            # frame
+    for lx in (64, 222):
+        d.rectangle([lx, 368, lx + 6, 388], fill=wood2)                     # legs
+    d.rounded_rectangle([68, 340, 224, 358], radius=6, fill=(236, 232, 244)) # mattress
+
+
+def lying_bot(d, body, breathe=0):
+    """Claude lying on its back under a blanket, head on the pillow."""
+    d.rounded_rectangle([72, 326, 106, 342], radius=7, fill=(250, 248, 255))    # pillow
+    top = 314 - breathe
+    d.rectangle([84, top, 176, 342], fill=body)                                 # body block, lying down
+    ex, ey = 96, top + 10
+    d.rectangle([ex - 1, ey + 2, ex + 9, ey + 4], fill=DARK)                    # closed eye
+    # blanket over the body from the chest down, folded edge
+    d.rounded_rectangle([116, top + 6, 224, 352], radius=8, fill=(96, 110, 190))
+    d.rectangle([116, top + 6, 124, 352], fill=(128, 142, 220))
+
+
 def night_frame(s: int) -> Image.Image:
-    """Asleep in the chair, laptop closed, slow breathing, z's drifting away."""
+    """Asleep in bed under a blanket, slow breathing, z's drifting away."""
     im = bg_night()
     d = ImageDraw.Draw(im, "RGBA")
-    chair(d)
-    desk(d)
-    laptop(d, False)
+    bed(d)
     breathe = 2 if (s // 6) % 2 else 0
-    bot(d, (196, 104, 76), eye="closed", arm_up=(0, 0), breathe=breathe, lean=-2)
-    zs(d, s, SLEEP_FRAMES)
+    lying_bot(d, (196, 104, 76), breathe)
+    zs(d, s, SLEEP_FRAMES, x0=100, y0=292)
     return im
 
 
