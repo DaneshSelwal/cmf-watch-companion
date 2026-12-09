@@ -8,3 +8,4 @@ exports/
 .env
 secrets/
 stock_faces/
+research/

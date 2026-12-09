@@ -158,6 +158,9 @@ abstract class HealthDao {
     @Query("SELECT * FROM sync_log ORDER BY id DESC LIMIT 20")
     abstract fun syncHistory(): Flow<List<SyncLogRow>>
 
+    /** Earliest record this app fetched from the watch itself (Health Connect imports are tagged "hc"). */
+    @Query("SELECT MIN(ts) FROM activity WHERE unknownHex != 'hc'") abstract suspend fun firstOwnTimestamp(): Long?
+
     // ---- Watch report (read-only statistics) ----
     @Query("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM activity") abstract suspend fun statActivity(): TableStat
     @Query("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM heart_rate") abstract suspend fun statHeart(): TableStat

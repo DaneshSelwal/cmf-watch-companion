@@ -200,6 +200,8 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
                     java.io.File(dir, "${face.id}.bin").writeBytes(bytes)
                     change(false) {
                         installedFaces = installedFaces + (face.name to face.id)
+                        // Keep our copy of the watch's list current until it sends a fresh one.
+                        watchFaceIds = (watchFaceIds + face.id.toLong()).distinct()
                         lastFaceId = face.id.toLong()
                     }
                     resultMessage = "\"${face.name}\" installed. If the watch still shows the old face, press and hold the watch face and pick it."
@@ -328,6 +330,13 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     fun extra(label: String, block: suspend android.content.Context.() -> Unit) = run(label) {
         getApplication<Application>().block()
         resultMessage = "$label: saved on the watch"
+        null
+    }
+
+    /** Copy the history Nothing X saved in Health Connect into this app (read-only, no duplicates). */
+    fun importHealthConnect() = run("Nothing X history") {
+        val r = io.github.daneshselwal.cmfcompanion.sync.HealthConnectImport.run(getApplication())
+        resultMessage = "Imported from Health Connect: $r"
         null
     }
 

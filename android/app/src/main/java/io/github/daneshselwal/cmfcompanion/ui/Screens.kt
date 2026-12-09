@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +51,10 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 // ---------- formatting ----------
+
+/** Goals for the activity tracks next to the step goal (Nothing X uses fixed goals the same way). */
+const val CALORIE_GOAL = 500
+const val DISTANCE_GOAL_M = 5000
 
 private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
 private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
@@ -94,39 +99,45 @@ fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, o
         val ctx = androidx.compose.ui.platform.LocalContext.current
         if (vm.paired && !Perms.allEssential(ctx)) SetupBanner(onSetup)
 
+        // Nothing X's "Today's activities": oval running-track rings with a goal row for each.
+        val steps = summary?.steps ?: 0
+        val kcal = summary?.calories ?: 0
+        val metres = summary?.distance ?: 0
         Panel {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val steps = summary?.steps ?: 0
-                Ring(steps / vm.stepGoal.toFloat(), Palette.Steps, 150.dp) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        BigValue("$steps", size = 30.sp)
-                        Text("of ${vm.stepGoal} steps", color = Palette.Dim, fontSize = 12.sp)
-                    }
+            Text("Today’s activities", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            TrackRings(
+                listOf(
+                    steps / vm.stepGoal.toFloat() to Palette.Heart,
+                    kcal / CALORIE_GOAL.toFloat() to Palette.Text,
+                    metres / DISTANCE_GOAL_M.toFloat() to Palette.Dim,
+                ),
+            )
+            TrackLegend(Palette.Heart, "Steps", "$steps", "${vm.stepGoal}")
+            TrackLegend(Palette.Text, "Calories (kcal)", "$kcal", "$CALORIE_GOAL")
+            TrackLegend(Palette.Dim, "Distance (km)", km(metres), "%.0f".format(DISTANCE_GOAL_M / 1000.0))
+        }
+
+        val spo2Today by remember(start) { vm.dao.spo2Between(start, end) }.collectAsState(initial = emptyList())
+        val stressToday by remember(start) { vm.dao.stressBetween(start, end) }.collectAsState(initial = emptyList())
+        val stages by produceState(emptyList<io.github.daneshselwal.cmfcompanion.data.SleepStageRow>(), sleep) {
+            value = sleep?.let { vm.dao.sleepStages(it.start) }.orEmpty()
+        }
+        val mini = Modifier.fillMaxWidth().height(64.dp)
+        val tiles = listOf("heart", "spo2", "sleep", "stress")
+        TileGrid(tiles) { t, mod ->
+            when (t) {
+                "heart" -> GridTile("Heart rate", mod, sub = lastHr?.let { "♥ ${it.bpm} bpm" + (resting?.let { r -> " · rest ${r.bpm}" } ?: "") } ?: "No data", height = 170.dp) {
+                    TimeChart(hr.filter { it.bpm > 0 }.map { it.ts to it.bpm.toFloat() }, start, end, Palette.Heart, mini)
                 }
-                Spacer(Modifier.width(20.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Stat("Distance", km(summary?.distance), "km")
-                    Stat("Calories", summary?.calories?.toString() ?: "—", "kcal")
+                "spo2" -> GridTile("Blood oxygen", mod, sub = spo2?.let { "${it.spo2} % · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp) {
+                    TimeChart(spo2Today.map { it.ts to it.spo2.toFloat() }, start, end, Palette.Spo2, mini, yMin = 80f, yMax = 100f)
                 }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile(Modifier.weight(1f), "Heart", lastHr?.bpm?.toString() ?: "—", "bpm", Palette.Heart, resting?.let { "rest ${it.bpm}" })
-            Tile(Modifier.weight(1f), "SpO₂", spo2?.spo2?.toString() ?: "—", "%", Palette.Spo2, spo2?.let { vm.time(it.ts) })
-            Tile(Modifier.weight(1f), "Stress", stress?.stress?.toString() ?: "—", "", Palette.Stress, stress?.let { vm.time(it.ts) })
-        }
-
-        Panel {
-            SectionTitle("Heart rate today")
-            TimeChart(hr.filter { it.bpm > 0 }.map { it.ts to it.bpm.toFloat() }, start, end, Palette.Heart)
-        }
-
-        sleep?.let { s ->
-            Panel {
-                SectionTitle("Last sleep")
-                BigValue(duration(s.wakeup - s.start), color = Palette.Light, size = 28.sp)
-                Text("${vm.day(s.start)} ${vm.time(s.start)} → ${vm.time(s.wakeup)}", color = Palette.Dim, fontSize = 13.sp)
+                "sleep" -> GridTile("Sleep", mod, sub = sleep?.let { duration(it.wakeup - it.start) } ?: "No data", height = 170.dp) {
+                    sleep?.let { s -> Hypnogram(stages, s.start, s.wakeup, mini) }
+                }
+                else -> GridTile("Stress", mod, sub = stress?.let { "${it.stress} · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp) {
+                    TimeChart(stressToday.map { it.ts to it.stress.toFloat() }, start, end, Palette.Stress, mini, yMin = 0f, yMax = 100f)
+                }
             }
         }
 

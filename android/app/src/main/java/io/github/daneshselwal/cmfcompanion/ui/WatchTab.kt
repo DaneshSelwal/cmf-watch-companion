@@ -116,20 +116,26 @@ fun WatchTab(
     ScreenColumn {
         if (page == Page.HOME) {
             Header("Watch", vm.info.name ?: "Not connected", vm, onSync)
-            if (!vm.paired) ConnectCard(vm, onConnect) else DeviceCard(vm, onSync)
-            if (vm.paired) QuickSwitches(vm)
+            if (!vm.paired) ConnectCard(vm, onConnect) else {
+                DeviceCard(vm, onSync)
+                FaceStrip(vm) { page = Page.FACES }
+                QuickSwitches(vm)
+            }
             val ctx = LocalContext.current
             val allowed = Perms.allEssential(ctx)
             if (!allowed) MenuGroup("Setup") {
                 MenuItem("!", Palette.Accent, "Permissions & setup", "Something still needs allowing", last = true, badge = "1", onClick = onOpenSetup)
             }
+            // Nothing X lays its settings out as a two-column grid of tiles; same here, one grid per group.
             GROUPS.forEach { (group, pages) ->
                 val shown = pages.filter { vm.paired || it == Page.CLAUDE || it == Page.ADVANCED || it == Page.APPEARANCE }
-                if (shown.isNotEmpty()) MenuGroup(group) {
-                    shown.forEachIndexed { i, p ->
-                        MenuItem(p.glyph, groupColor(group), p.title, p.sub, last = i == shown.lastIndex && !(group == "App" && allowed)) { page = p }
+                if (shown.isNotEmpty()) {
+                    SectionTitle(group, Modifier.padding(start = 4.dp, top = 8.dp))
+                    val items: List<Page?> = shown + if (group == "App" && allowed) listOf(null) else emptyList()
+                    TileGrid(items) { p, mod ->
+                        if (p == null) GridTile("Permissions & setup", mod, sub = "Everything allowed", glyph = "✓", glyphColor = Palette.Steps, height = 120.dp, onClick = onOpenSetup)
+                        else GridTile(p.title, mod, sub = p.sub, glyph = p.glyph, glyphColor = groupColor(group), height = 120.dp, onClick = { page = p })
                     }
-                    if (group == "App" && allowed) MenuItem("✓", Palette.Steps, "Permissions & setup", "Everything allowed", last = true, onClick = onOpenSetup)
                 }
             }
         } else {
@@ -223,35 +229,46 @@ private fun QuickTile(modifier: Modifier, glyph: String, label: String, on: Bool
 private fun DeviceCard(vm: WatchViewModel, onSync: () -> Unit) {
     val connected by vm.connected.collectAsState()
     LaunchedEffect(connected) { vm.refreshInfo() }
-    Panel(decor = Modifier.dotGrid(Palette.Line)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val b = vm.info.battery
-            Ring((b ?: 0) / 100f, if ((b ?: 100) <= 20) Palette.Heart else Palette.Steps, 92.dp, 9.dp) {
-                BigValue(b?.toString() ?: "—", "%", size = 22.sp)
-            }
-            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(vm.info.name ?: "CMF watch", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Row(
-                    Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                        .background((if (connected) Palette.Steps else Palette.Dim).copy(alpha = 0.14f))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (connected) Palette.Steps else Palette.Dim))
-                    Spacer(Modifier.width(6.dp))
-                    Text((if (connected) "Connected" else "Not connected") + if (vm.info.charging) " · charging" else "", fontSize = 12.sp)
-                }
-                Text("Firmware ${vm.info.firmware ?: "—"}", color = Palette.Dim, fontSize = 12.sp)
-                vm.info.seenAt?.let { Text("Last seen ${vm.day(it)} ${vm.time(it)}", color = Palette.Dim, fontSize = 12.sp) }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Find watch", false) { if (!vm.busy) vm.findWatch() }
-            Chip("Sync now", false) { if (!vm.busy) onSync() }
-            Chip("Watch report", false) { if (!vm.busy) vm.createReport() }
-        }
-        Toggle("Stay connected", "Needed for notifications, music, quick replies and find phone", vm.settings.keepConnected) { vm.setKeepConnected(it) }
+    val previews = rememberFacePreviews()
+    val faceListVersion by WatchLink.faceListVersion.collectAsState()
+    val current = remember(faceListVersion, vm.settingsVersion) { vm.facesOnWatch().firstOrNull { it.id == vm.settings.lastFaceId }?.name }
+    val now = remember { java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) }
+    DeviceHero(vm.info.name ?: "CMF watch", vm.info.battery, connected, vm.info.charging, current?.let { previews[it] }, now)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        Chip("Find watch", false) { if (!vm.busy) vm.findWatch() }
+        Chip("Sync now", false) { if (!vm.busy) onSync() }
+        Chip("Watch report", false) { if (!vm.busy) vm.createReport() }
     }
+    Panel {
+        Toggle("Stay connected", "Needed for notifications, music, quick replies and find phone", vm.settings.keepConnected) { vm.setKeepConnected(it) }
+        Text("Firmware ${vm.info.firmware ?: "—"}" + (vm.info.seenAt?.let { " · last seen ${vm.day(it)} ${vm.time(it)}" } ?: ""), color = Palette.Dim, fontSize = 12.sp)
+    }
+}
+
+/** Face name to preview picture for the faces this app ships (read once). */
+@Composable
+private fun rememberFacePreviews(): Map<String, androidx.compose.ui.graphics.ImageBitmap> {
+    val ctx = LocalContext.current
+    return remember {
+        runCatching { ctx.assets.list("faces")?.filter { it.endsWith(".bin") }.orEmpty() }.getOrDefault(emptyList()).mapNotNull { f ->
+            runCatching {
+                val bytes = ctx.assets.open("faces/$f").use { it.readBytes() }
+                val name = io.github.daneshselwal.cmfcompanion.protocol.Features.checkWatchface(bytes)?.name ?: return@runCatching null
+                val img = ctx.assets.open("faces/${f.removeSuffix(".bin")}.png").use { android.graphics.BitmapFactory.decodeStream(it).asImageBitmap() }
+                name to img
+            }.getOrNull()
+        }.toMap()
+    }
+}
+
+/** Nothing X's "Dial gallery": the faces on the watch, tap to manage. */
+@Composable
+private fun FaceStrip(vm: WatchViewModel, onOpen: () -> Unit) {
+    val previews = rememberFacePreviews()
+    val faceListVersion by WatchLink.faceListVersion.collectAsState()
+    val faces = remember(faceListVersion, vm.settingsVersion) { vm.facesOnWatch() }
+    val current = faces.firstOrNull { it.id == vm.settings.lastFaceId }?.name
+    DialGallery(faces.map { it.name to previews[it.name] }, current, onOpen)
 }
 
 @Composable
@@ -316,6 +333,7 @@ private fun MutedAppsPanel(vm: WatchViewModel) {
 @Composable
 private fun HealthPage(vm: WatchViewModel) {
     LaunchedEffect(Unit) { vm.readExtrasIfStale() }
+    HistoryImportPanel(vm)
     Panel {
         SectionTitle("All-day monitoring")
         Toggle("Heart rate", "Continuous heart rate through the day", vm.monitorHr) { vm.setMonitoring(hr = it) }
@@ -699,5 +717,27 @@ internal fun Stepper(title: String, value: Int, unit: String, min: Int, max: Int
             val start = if (value == 0 && offText != null) maxOf(min, when (unit) { "%" -> 90; else -> if (title.contains("High")) 120 else 40 }) else value + step
             onChange(start.coerceIn(min, max))
         }) { Text("+", fontSize = 20.sp) }
+    }
+}
+
+
+/** Bring in the history Nothing X saved in Health Connect before this app took over. */
+@Composable
+private fun HistoryImportPanel(vm: WatchViewModel) {
+    val ctx = LocalContext.current
+    val hc = io.github.daneshselwal.cmfcompanion.sync.HealthConnectImport
+    if (!remember { hc.available(ctx) }) return
+    val ask = rememberLauncherForActivityResult(
+        androidx.health.connect.client.PermissionController.createRequestPermissionResultContract(),
+    ) { granted -> if (granted.containsAll(hc.PERMISSIONS)) vm.importHealthConnect() }
+    Panel {
+        SectionTitle("Your Nothing X history")
+        Text(
+            "Nothing X saved your past steps, heart rate, blood oxygen and sleep in Health Connect. Copy them here so your " +
+                "charts start from the beginning. Only Nothing X's data from before this app's first sync is read, so nothing " +
+                "is counted twice, and Health Connect itself is never changed.",
+            color = Palette.Dim, fontSize = 13.sp,
+        )
+        Button(enabled = !vm.busy, onClick = { ask.launch(hc.PERMISSIONS) }) { Text("Import history") }
     }
 }

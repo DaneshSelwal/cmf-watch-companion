@@ -30,8 +30,9 @@ ORANGE = M.CLAUDE_ORANGE
 DAY_WHEN = (0x83, 0x01, 0)                        # Sun Circle shows its sun when 0x83 == 0
 NIGHT_WHEN = (0x82, 0x01, 0)                      # ... and its moon when 0x82 == 0
 EQ = 0x01                                         # operators: 01 ==, 03 >, 05 >=, 06 <=
-# Prismatic Time plays 43 full-screen JPEG frames with 43 in this field: milliseconds per frame
-# (Sun Circle and Multifunction put 2000 there for one-picture effects).
+# Timing block 0x5c, second u16: Prismatic Time plays 43 full-screen JPEG frames and puts 43
+# there, i.e. the frame count (the watch picks the pace). A larger number than the frames we
+# ship left the watch stuck on frame 1. *_MS below is only used for the preview GIFs.
 TYPING_FRAMES, TYPING_MS = 8, 160
 SLEEP_FRAMES, SLEEP_MS = 24, 200
 JPEG_CF = 1                                       # resource format 1 = baseline JPEG (4:2:0)
@@ -179,6 +180,40 @@ def night_frame(s: int) -> Image.Image:
     return im
 
 
+def hand_image(length: int, tail: int, width: int, color, tip=None) -> Image.Image:
+    """A watch hand pointing up; the pivot sits [tail] px above the bottom edge."""
+    w = width + 8
+    im = Image.new("RGBA", (w, length + tail), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    cx = w // 2
+    d.rounded_rectangle([cx - width // 2, 0, cx + width // 2, length + tail], radius=width // 2, fill=color)
+    if tip:
+        d.rounded_rectangle([cx - width // 2, 0, cx + width // 2, length // 4], radius=width // 2, fill=tip)
+    d.ellipse([cx - width, length - width, cx + width, length + width], fill=color)
+    return im
+
+
+# Hands exactly as Prismatic Time does them: widget 0x70 = picture rotated by a value around a
+# pivot (node 0x05: 01, pivot x, pivot y inside the picture). Value ids: 0x0a hour, 0x0e minute,
+# 0x12 second, each with max 60 in the meta.
+HANDS = (  # (value id, length, tail, width, colour, tip colour)
+    (0x0a, 120, 18, 10, (250, 244, 236, 235), ORANGE),
+    (0x0e, 170, 20, 8, (250, 244, 236, 235), None),
+    (0x12, 196, 34, 3, ORANGE, None),
+)
+
+
+def hand_widget(res: int, value_id: int, img: Image.Image, tail: int) -> W.Node:
+    px, py = img.width // 2, img.height - tail
+    x, y = S // 2 - px, S // 2 - py
+    meta = bytes(9) + bytes([value_id, 0]) + (60).to_bytes(3, "little")
+    ref = bytes([0x61]) + struct.pack("<HI", 1, 0) + bytes(2)
+    st = W.Node(0x01, struct.pack("<hh", x, y) + meta + ref, ref=(18, 0x61, [res]))
+    pivot = W.Node(0x05, bytes([1]) + struct.pack("<HH", px, py))
+    kids = [st, pivot]
+    return W.Node(0x70, b"".join(tlv(c.tag, c.value) for c in kids), children=kids)
+
+
 def jpeg(img: Image.Image) -> bytes:
     import io
     b = io.BytesIO()
@@ -186,7 +221,7 @@ def jpeg(img: Image.Image) -> bytes:
     return b.getvalue()
 
 
-THEME = {"name": "Claude Desk", "accent": ORANGE, "text": M.rgba("#E0875F"), "dim": M.rgba("#958BA6"),
+THEME = {"name": os.environ.get("FACE_NAME", "Claude Typing"), "accent": ORANGE, "text": M.rgba("#E0875F"), "dim": M.rgba("#958BA6"),
          "digits": "font:futura", "bg": bg_night, "aod": M.rgba("#8C88A8"), "aod_acc": M.rgba("#C07A5C")}
 
 
@@ -226,7 +261,7 @@ def anim_widget(x: int, y: int, w: int, h: int, res_idx: list[int], frame_ms: in
     ref = bytes([0x01]) + struct.pack("<HI", n, 0) + bytes(4 * (n - 1))
     meta = struct.pack("<HH", w, h) + bytes(10)
     st = W.Node(0x01, struct.pack("<hh", x, y) + meta + ref, ref=(18, 0x01, list(res_idx)))
-    timing = W.Node(0x5C, struct.pack("<HH", 2, frame_ms) + bytes(16) + bytes([0x41]) + bytes(4))
+    timing = W.Node(0x5C, struct.pack("<HH", 2, n) + bytes(16) + bytes([0x41]) + bytes(4))
     kids = [st] + ([when] if when else []) + [timing]
     return W.Node(0x82, b"".join(tlv(c.tag, c.value) for c in kids), children=kids)
 
@@ -254,7 +289,17 @@ def build(template: bytes):
     # right above it, under the time and data, as in Prismatic Time.
     anims = [anim_widget(0, 0, S, S, typing, TYPING_MS, cond(DAY_WHEN)),
              anim_widget(0, 0, S, S, sleeping, SLEEP_MS, cond(NIGHT_WHEN))]
-    main.children = kids[:3] + anims + kids[3:]
+    hands = []
+    for vid, length, tail, width, col, tip in HANDS:
+        img = hand_image(length, tail, width, col, tip)
+        hands.append(hand_widget(add(img), vid, img, tail))
+    if os.environ.get("BARE"):
+        # Test layout copied from Prismatic Time: the animation is the first layer, no condition,
+        # no background picture under it, placed at y=1 with h=464 exactly as Nothing does.
+        anims = [anim_widget(0, 1, S, S - 2, typing, TYPING_MS)]
+        main.children = kids[:2] + anims + kids[3:] + hands
+    else:
+        main.children = kids[:3] + anims + kids[3:] + hands
     relink(main)
     # always-on: the sleeping scene, still
     aod = wf.tree[1]
@@ -273,6 +318,9 @@ def build(template: bytes):
     # build() asserts the tree length is unchanged; give it the new length
     body = b"".join(tlv(n.tag, n.value) for n in wf.tree)
     wf.tree_sec = bytes(3 + len(body))
+    h = bytearray(wf.header)
+    h[0x17] = 0          # attribute byte: 0 in Prismatic Time and Sun Circle (animated), 0x0e in the template
+    wf.header = bytes(h)
     return wf.build(), wf, day_prev, night_prev
 
 
@@ -281,9 +329,9 @@ def main():
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
     blob, wf, day, night = build(template)
-    open(os.path.join(out, "ClaudeDesk.bin"), "wb").write(blob)
-    day.save(os.path.join(out, "ClaudeDesk.png"))
-    night.save(os.path.join(out, "ClaudeDesk_night.png"))
+    open(os.path.join(out, "ClaudeTyping.bin"), "wb").write(blob)
+    day.save(os.path.join(out, "ClaudeTyping.png"))
+    night.save(os.path.join(out, "ClaudeTyping_night.png"))
     w2 = W.parse(blob)
     import io
     for r in w2.resources:
@@ -291,11 +339,11 @@ def main():
             Image.open(io.BytesIO(r.data)).load()
         else:
             W.lz4_decompress(r.data, W.raw_size(r.cf, r.w, r.h))
-    print(f"ClaudeDesk.bin: {len(blob)} bytes, {len(w2.resources)} pictures, id {W.dial_id(w2.name)}")
+    print(f"ClaudeTyping.bin: {len(blob)} bytes, {len(w2.resources)} pictures, id {W.dial_id(w2.name)}")
     # animated previews at the real frame timing
     for name, fr, count, ms in (("day", day_frame, TYPING_FRAMES, TYPING_MS), ("night", night_frame, SLEEP_FRAMES, SLEEP_MS)):
         frames = [M.render_preview(wf, THEME, fr(s)).convert("RGB").resize((300, 300), Image.LANCZOS) for s in range(count)]
-        frames[0].save(os.path.join(out, f"ClaudeDesk_{name}.gif"), save_all=True, append_images=frames[1:], duration=ms, loop=0)
+        frames[0].save(os.path.join(out, f"ClaudeTyping_{name}.gif"), save_all=True, append_images=frames[1:], duration=ms, loop=0)
 
 
 if __name__ == "__main__":
