@@ -250,7 +250,7 @@ HANDS = (  # (value id, length, tail, width, colour, tip colour)
 )
 
 
-def hand_widget(res: int, value_id: int, img: Image.Image, tail: int, centre=None) -> W.Node:
+def hand_widget(res: int, value_id: int, img: Image.Image, tail: int, centre=None, when=None) -> W.Node:
     px, py = img.width // 2, img.height - tail
     cx, cy = centre or (S // 2, S // 2)
     x, y = cx - px, cy - py
@@ -258,7 +258,7 @@ def hand_widget(res: int, value_id: int, img: Image.Image, tail: int, centre=Non
     ref = bytes([0x61]) + struct.pack("<HI", 1, 0) + bytes(2)
     st = W.Node(0x01, struct.pack("<hh", x, y) + meta + ref, ref=(18, 0x61, [res]))
     pivot = W.Node(0x05, bytes([1]) + struct.pack("<HH", px, py))
-    kids = [st, pivot]
+    kids = [st] + ([when] if when else []) + [pivot]
     return W.Node(0x70, b"".join(tlv(c.tag, c.value) for c in kids), children=kids)
 
 
@@ -266,17 +266,18 @@ ORBIT_C, ORBIT_R = (170, 300), 15                  # code symbols circle the lap
 
 
 def orbit_image() -> Image.Image:
-    """Square picture rotated around its centre by the seconds value: three symbols on a ring."""
+    """Square picture rotated around its centre by the seconds value: three glowing dots on a ring
+    (dots look the same at any angle, unlike text)."""
     side = 2 * ORBIT_R + 26
-    im = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    im = Image.new("RGBA", (side * 4, side * 4), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    f = M.font("avenir", 11)
-    c = side // 2
-    for k, (sym, col) in enumerate((("</>", ORANGE[:3]), ("{ }", (120, 170, 130)), ("( )", (130, 150, 220)))):
+    c = side * 2
+    for k, col in enumerate((ORANGE[:3], (120, 190, 140), (130, 160, 235))):
         a = k * 2 * math.pi / 3
-        x, y = c + ORBIT_R * math.sin(a), c - ORBIT_R * math.cos(a)
-        d.text((x, y), sym, font=f, fill=col + (255,), anchor="mm")
-    return im
+        x, y = c + 4 * ORBIT_R * math.sin(a), c - 4 * ORBIT_R * math.cos(a)
+        d.ellipse([x - 22, y - 22, x + 22, y + 22], fill=col + (70,))
+        d.ellipse([x - 12, y - 12, x + 12, y + 12], fill=col + (255,))
+    return im.resize((side, side), Image.LANCZOS)
 
 
 WEATHER_XY, WEATHER_SIZE = (112, 22), 76             # big weather picture in the sky, value 0x30 = CMF code
@@ -474,7 +475,11 @@ def build(template: bytes):
             sky = [image_widget(*WEATHER_XY, bytes(9) + bytes([0x30, 0]) + bytes(3), pics)]
         if os.environ.get("ORBIT"):
             img = orbit_image()
-            hands.append(hand_widget(add(img), 0x12, img, img.height // 2, ORBIT_C))
+            r = add(img)
+            if os.environ.get("SKY"):                   # dots only while Claude is typing
+                hands += [hand_widget(r, 0x12, img, img.height // 2, ORBIT_C, cond(*t)) for t in DAY_TERMS]
+            else:
+                hands.append(hand_widget(r, 0x12, img, img.height // 2, ORBIT_C))
         rest = kids[3:]
         if os.environ.get("SKY"):
             # sun/moon by hour and clouds by weather instead of the single weather picture
