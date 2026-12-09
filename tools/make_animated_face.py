@@ -1,13 +1,14 @@
 """Animated "Claude Life" watch face for the CMF Watch Pro 2.
 
-Day (06:00-22:44): the pixel mascot types at a keyboard, code lines appear on its screen.
-Night (22:45-05:59) and always-on: the mascot sleeps on a hill under the moon, Zz drift up.
+Between sunrise and sunset the pixel mascot types at a keyboard; after sunset (and on the
+always-on screen) it sleeps on a hill under the moon while Zz and a dream drift up.
 
-How it works with the stock face format (no firmware change):
-  * animation  = an image widget that picks its frame by the seconds value (0..59),
-                 like the template's weekday image picks by weekday;
-  * day/night  = visibility conditions (0x02 nodes) on hour/minute, like the template's
-                 unit and complication pictures.
+Both tricks are copied from Nothing's own faces in firmware 1.0.0.73 (no firmware change):
+  * animation = widget 0x82 with a list of frames (ref kind 0x01) and a 0x5c timing block,
+                as in "Prismatic Time" (local277);
+  * day/night = the watch's sunrise/sunset flags, with Sun Circle's (local274) exact conditions:
+                it shows the sun when value 0x83 == 0 and the moon when value 0x82 == 0. The watch
+                works these out from the sunrise/sunset times our weather update sends.
 
     python tools/make_animated_face.py TEMPLATE.bin OUT_DIR
 """
@@ -26,10 +27,11 @@ import make_watchfaces as M  # noqa: E402
 W = M.W
 S = M.S
 ORANGE = M.CLAUDE_ORANGE
-HOUR, MINUTE, SECOND = 0x07, 0x0B, 0x0F          # value ids used by the template's own digits
-EQ, GT, LT = 0x01, 0x05, 0x06                     # condition operators seen in the template
-SWITCH_H, SWITCH_M = 22, 45                       # sleep from 22:45
-WAKE_H = 6                                        # awake from 06:00
+DAY_WHEN = (0x83, 0x01, 0)                        # Sun Circle shows its sun when 0x83 == 0
+NIGHT_WHEN = (0x82, 0x01, 0)                      # ... and its moon when 0x82 == 0
+EQ = 0x01                                         # operators: 01 ==, 03 >, 05 >=, 06 <=
+TYPING_FRAMES, TYPING_MS = 12, 300
+SLEEP_FRAMES, SLEEP_MS = 20, 500
 
 BOX = (28, 236, 150, 168)                          # x, y, w, h of the animated corner
 
@@ -211,11 +213,15 @@ def relink(n: W.Node):
         n.value = b"".join(tlv(c.tag, c.value) for c in n.children)
 
 
-DAY = [((HOUR, GT, WAKE_H - 1), (HOUR, LT, SWITCH_H)),
-       ((HOUR, EQ, SWITCH_H), (MINUTE, LT, SWITCH_M))]
-NIGHT = [((HOUR, LT, WAKE_H),),
-         ((HOUR, GT, SWITCH_H),),
-         ((HOUR, EQ, SWITCH_H), (MINUTE, GT, SWITCH_M - 1))]
+def anim_widget(x: int, y: int, w: int, h: int, res_idx: list[int], frame_ms: int, when=None) -> W.Node:
+    """0x82 animation widget, laid out exactly like Prismatic Time's: struct + condition + timing."""
+    n = len(res_idx)
+    ref = bytes([0x01]) + struct.pack("<HI", n, 0) + bytes(4 * (n - 1))
+    meta = struct.pack("<HH", w, h) + bytes(10)
+    st = W.Node(0x01, struct.pack("<hh", x, y) + meta + ref, ref=(18, 0x01, list(res_idx)))
+    timing = W.Node(0x5C, struct.pack("<HH", 2, frame_ms) + bytes(16) + bytes([0x41]) + bytes(4))
+    kids = [st] + ([when] if when else []) + [timing]
+    return W.Node(0x82, b"".join(tlv(c.tag, c.value) for c in kids), children=kids)
 
 
 def build(template: bytes):
@@ -223,25 +229,23 @@ def build(template: bytes):
     preview_night = M.paint_face(wf, THEME)          # res 1 = night background (shared with always-on)
     R = wf.resources
     bg_meta = wf.tree[0].children[2].children[0].value[4:18]
-    pick_meta = bytes(9) + bytes([SECOND]) + bytes(4)          # w=h=0, value id = seconds
 
     def add(img, cf=5):
         R.append(W.Resource(cf, img.width, img.height, W.lz4_compress(W.encode(img, cf))))
         return len(R) - 1
 
     day_bg = add(bg_day(THEME), cf=4)
-    typing = [add(typing_frame(s)) for s in range(60)]
-    sleeping = [add(sleeping_frame(s)) for s in range(60)]
+    typing = [add(typing_frame(f)) for f in range(TYPING_FRAMES)]
+    sleeping = [add(sleeping_frame(f)) for f in range(SLEEP_FRAMES)]
 
     main = wf.tree[0]
     kids = list(main.children)
-    old_bg = kids[2]
-    night_bg_idx = old_bg.children[0].ref[2]
-    bgs = [image_widget(0, 0, bg_meta, [day_bg], cond(*t)) for t in DAY] + \
-          [image_widget(0, 0, bg_meta, night_bg_idx, cond(*t)) for t in NIGHT]
-    anims = [image_widget(BOX[0], BOX[1], pick_meta, typing, cond(*t)) for t in DAY] + \
-            [image_widget(BOX[0], BOX[1], pick_meta, sleeping, cond(*t)) for t in NIGHT]
-    main.children = kids[:2] + bgs + kids[3:] + anims
+    # kids[2] is the template's background (res 1 = our night scene): it stays as the base layer,
+    # so the face is never blank even before the watch knows sunrise/sunset.
+    day_layer = image_widget(0, 0, bg_meta, [day_bg], cond(DAY_WHEN))
+    anims = [anim_widget(BOX[0], BOX[1], BOX[2], BOX[3], typing, TYPING_MS, cond(DAY_WHEN)),
+             anim_widget(BOX[0], BOX[1], BOX[2], BOX[3], sleeping, SLEEP_MS, cond(NIGHT_WHEN))]
+    main.children = kids[:3] + [day_layer] + kids[3:] + anims
     relink(main)
     # always-on: night scene plus one sleeping pose (no seconds there)
     aod = wf.tree[1]
@@ -280,17 +284,18 @@ def main():
         W.lz4_decompress(r.data, W.raw_size(r.cf, r.w, r.h))
     print(f"ClaudeLife.bin: {len(blob)} bytes, {len(w2.resources)} pictures, id {W.dial_id(w2.name)}")
     # animated previews for people (GIF, one frame per second)
-    for name, bgf, fr in (("day", bg_day, typing_frame), ("night", bg_night, sleeping_frame)):
+    for name, bgf, fr, count, ms in (("day", bg_day, typing_frame, TYPING_FRAMES, TYPING_MS),
+                                     ("night", bg_night, sleeping_frame, SLEEP_FRAMES, SLEEP_MS)):
         base = (day if name == "day" else night)
         frames = []
-        for s in range(0, 24):
+        for s in range(count):
             im = base.copy()
             # repaint the animated corner from the clean background
             clean = bgf(THEME).crop((BOX[0], BOX[1], BOX[0] + BOX[2], BOX[1] + BOX[3]))
             im.paste(clean, BOX[:2])
             im.alpha_composite(fr(s), BOX[:2])
             frames.append(im.convert("RGB").resize((300, 300), Image.LANCZOS))
-        frames[0].save(os.path.join(out, f"ClaudeLife_{name}.gif"), save_all=True, append_images=frames[1:], duration=1000, loop=0)
+        frames[0].save(os.path.join(out, f"ClaudeLife_{name}.gif"), save_all=True, append_images=frames[1:], duration=ms, loop=0)
 
 
 if __name__ == "__main__":
