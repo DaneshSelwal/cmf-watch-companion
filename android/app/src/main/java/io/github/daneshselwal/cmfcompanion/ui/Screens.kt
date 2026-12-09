@@ -133,7 +133,7 @@ fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, o
         val tiles = listOf("exercise", "recent", "heart", "spo2", "sleep", "stress")
         TileGrid(tiles) { t, mod ->
             when (t) {
-                "exercise" -> GridTile("Exercise", mod, sub = "${workouts.size} workouts", glyph = "▲", height = 170.dp, onClick = { open("activity") })
+                "exercise" -> GridTile("Exercise", mod, sub = "${workouts.size} workouts", glyph = "▲", height = 170.dp, onClick = { open("workouts") })
                 "recent" -> GridTile("Recent exercise", mod, sub = lastWorkout?.let { vm.day(it.start) } ?: "None yet", height = 170.dp,
                     onClick = { lastWorkout?.let(openWorkout) ?: open("activity") }) {
                     lastWorkout?.let { w ->
@@ -141,16 +141,16 @@ fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, o
                         Text(duration(w.durationSec.toLong()), color = Palette.Dim, fontSize = 12.sp)
                     }
                 }
-                "heart" -> GridTile("Heart rate", mod, sub = lastHr?.let { "♥ ${it.bpm} bpm" + (resting?.let { r -> " · rest ${r.bpm}" } ?: "") } ?: "No data", height = 170.dp, onClick = { open("vitals") }) {
+                "heart" -> GridTile("Heart rate", mod, sub = lastHr?.let { "♥ ${it.bpm} bpm" + (resting?.let { r -> " · rest ${r.bpm}" } ?: "") } ?: "No data", height = 170.dp, onClick = { open("heart") }) {
                     TimeChart(hr.filter { it.bpm > 0 }.map { it.ts to it.bpm.toFloat() }, start, end, Palette.Heart, mini)
                 }
-                "spo2" -> GridTile("Blood oxygen", mod, sub = spo2?.let { "${it.spo2} % · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp, onClick = { open("vitals") }) {
+                "spo2" -> GridTile("Blood oxygen", mod, sub = spo2?.let { "${it.spo2} % · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp, onClick = { open("spo2") }) {
                     TimeChart(spo2Today.map { it.ts to it.spo2.toFloat() }, start, end, Palette.Spo2, mini, yMin = 80f, yMax = 100f)
                 }
                 "sleep" -> GridTile("Sleep", mod, sub = sleep?.let { duration(it.wakeup - it.start) } ?: "No data", height = 170.dp, onClick = { open("sleep") }) {
                     sleep?.let { s -> Hypnogram(stages, s.start, s.wakeup, mini) }
                 }
-                else -> GridTile("Stress", mod, sub = stress?.let { "${it.stress} · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp, onClick = { open("vitals") }) {
+                else -> GridTile("Stress", mod, sub = stress?.let { "${it.stress} · ${vm.time(it.ts)}" } ?: "No data", height = 170.dp, onClick = { open("stress") }) {
                     TimeChart(stressToday.map { it.ts to it.stress.toFloat() }, start, end, Palette.Stress, mini, yMin = 0f, yMax = 100f)
                 }
             }

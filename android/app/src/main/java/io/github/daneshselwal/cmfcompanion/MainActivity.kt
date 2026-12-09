@@ -161,8 +161,12 @@ fun App(vm: WatchViewModel = viewModel()) {
                         vm, connect, sync, { withPermissions(vm::checkWatch) },
                         { pickKeyFile.launch(arrayOf("*/*")) }, { showSetup = true },
                     )
-                    workout != null || detail == "activity" -> ActivityScreen(vm, workout, { workout = it; if (it == null) detail = "activity" }, sync)
-                    detail == "sleep" -> SleepScreen(vm, sync)
+                    workout != null || detail == "workouts" -> ActivityScreen(vm, workout, { workout = it; if (it == null) detail = "workouts" }, sync)
+                    detail == "activity" -> io.github.daneshselwal.cmfcompanion.ui.ActivityDetailsPage(vm) { detail = "workouts" }
+                    detail == "sleep" -> io.github.daneshselwal.cmfcompanion.ui.SleepPage(vm)
+                    detail == "heart" -> io.github.daneshselwal.cmfcompanion.ui.MetricPage(vm, io.github.daneshselwal.cmfcompanion.ui.Vital.HEART)
+                    detail == "spo2" -> io.github.daneshselwal.cmfcompanion.ui.MetricPage(vm, io.github.daneshselwal.cmfcompanion.ui.Vital.SPO2)
+                    detail == "stress" -> io.github.daneshselwal.cmfcompanion.ui.MetricPage(vm, io.github.daneshselwal.cmfcompanion.ui.Vital.STRESS)
                     detail == "vitals" -> HealthScreen(vm, sync)
                     else -> TodayScreen(vm, connect, sync, { showSetup = true }, { workout = it }) { detail = it }
                 }
