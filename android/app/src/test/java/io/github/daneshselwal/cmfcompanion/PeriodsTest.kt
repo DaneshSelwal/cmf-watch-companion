@@ -50,4 +50,12 @@ class PeriodsTest {
         assertEquals(70f, s.avg!!, 0.01f); assertEquals(60f, s.min); assertEquals(80f, s.max)
         assertEquals(listOf(0.5f, 0.5f), Periods.shares(listOf(96, 91), listOf(95..100, 90..94)))
     }
+
+    @Test fun evenOutWeighsByTimeNotSampleCount() {
+        // 60 per-second workout readings at 170 and one resting reading 20 minutes later
+        val pts = (0 until 60).map { it.toLong() to 170f } + (1200L to 70f)
+        val e = Periods.evenOut(pts)
+        assertEquals(2, e.size)
+        assertEquals(120f, Periods.stats(e).avg!!, 0.01f)
+    }
 }

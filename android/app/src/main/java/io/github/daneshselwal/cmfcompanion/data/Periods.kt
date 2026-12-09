@@ -67,6 +67,13 @@ object Periods {
         Span.Y -> day.plusYears(dir.toLong())
     }
 
+    /**
+     * One value per [binSec] (the average inside each bin). Workouts are logged every second, the
+     * rest of the day every few minutes; without this a 30-minute run outweighs the whole day.
+     */
+    fun evenOut(points: List<Pair<Long, Float>>, binSec: Long = 600): List<Pair<Long, Float>> =
+        points.groupBy { it.first / binSec }.map { (bin, ps) -> bin * binSec to ps.map { it.second }.average().toFloat() }.sortedBy { it.first }
+
     fun stats(points: List<Pair<Long, Float>>): SeriesStats =
         if (points.isEmpty()) SeriesStats(null, null, null, 0)
         else SeriesStats(points.map { it.second }.average().toFloat(), points.minOf { it.second }, points.maxOf { it.second }, points.size)

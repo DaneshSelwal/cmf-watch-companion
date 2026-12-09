@@ -132,7 +132,9 @@ fun MetricPage(vm: WatchViewModel, vital: Vital) {
         resting = if (vital == Vital.HEART) vm.dao.restingHrList(period.from, period.to).map { it.ts to it.bpm.toFloat() } else emptyList()
     }
     val color = when (vital) { Vital.HEART -> Palette.Heart; Vital.SPO2 -> Palette.Spo2; Vital.STRESS -> Palette.Stress }
-    val stats = Periods.stats(points)
+    val even = remember(points) { Periods.evenOut(points) }
+    val raw = Periods.stats(points)
+    val stats = Periods.stats(even).copy(min = raw.min, max = raw.max, count = raw.count)   // average by time, extremes from every reading
 
     ScreenColumn {
         PageTitle(vital.title)
@@ -152,7 +154,7 @@ fun MetricPage(vm: WatchViewModel, vital: Vital) {
             if (span == Span.D) {
                 TimeChart(points, period.from, period.to, color, yMin = lo, yMax = hi, gapSec = 2 * 3600)
             } else {
-                Bars(Periods.bucketAverages(points, period.buckets).map { it ?: 0f }, period.buckets.map { it.label }, color)
+                Bars(Periods.bucketAverages(even, period.buckets).map { it ?: 0f }, period.buckets.map { it.label }, color)
             }
         }
         RowsCard(
@@ -162,7 +164,7 @@ fun MetricPage(vm: WatchViewModel, vital: Vital) {
                 add(Triple("↓", "Lowest", stats.min?.let { "${fmt(it)} ${vital.unit.lowercase()}".trim() } ?: "—"))
             },
         )
-        val values = points.map { Math.round(it.second) }
+        val values = even.map { Math.round(it.second) }
         when (vital) {
             Vital.SPO2 -> BandsCard(
                 "Understand your blood oxygen level (SpO₂)",
@@ -211,7 +213,9 @@ fun SleepPage(vm: WatchViewModel) {
         if (nights.isEmpty()) {
             Panel { Text("No sleep recorded in this period", color = Palette.Dim) }
         } else if (span == Span.D) {
-            val (s, stages) = nights.last()
+            // the longest sleep ending that day is the night; shorter ones are naps
+            val (s, stages) = nights.maxBy { it.first.wakeup - it.first.start }
+            val naps = nights.filter { it.first.start != s.start }
             val asleep = asleepSec(stages, s)
             Panel {
                 Text("Total time asleep", color = Palette.Dim, fontSize = 13.sp)
@@ -255,6 +259,10 @@ fun SleepPage(vm: WatchViewModel) {
                 AnalysisRow("Core sleep ratio", "${pct(light)} %", "Reference: < 55 %", verdict(pct(light) < 55))
                 AnalysisRow("Rapid eye movement ratio", "${pct(rem)} %", "Reference: 10–30 %", verdict(pct(rem) in 10..30))
                 AnalysisRow("Awake", "$awakeN times", "Reference: 0–1 times", verdict(awakeN <= 1))
+            }
+            if (naps.isNotEmpty()) Panel {
+                SectionTitle("Nap distribution")
+                naps.forEach { (n, _) -> KeyValue("${vm.time(n.start)} – ${vm.time(n.wakeup)}", duration(n.wakeup - n.start)) }
             }
             Panel {
                 SectionTitle("Sleep goal")
