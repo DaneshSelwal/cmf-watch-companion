@@ -155,6 +155,11 @@ fun WatchTab(
                     p == null -> {
                         val extras by io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.state.collectAsState()
                         val on = extras.voiceButton == true
+                        val linked by vm.connected.collectAsState()
+                        LaunchedEffect(linked, extras.voiceButton == null) {
+                            io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.load(ctx)
+                            if (linked && extras.voiceButton == null) runCatching { io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.readVoiceButton(ctx) }
+                        }
                         GridTile(
                             title, mod,
                             sub = when {

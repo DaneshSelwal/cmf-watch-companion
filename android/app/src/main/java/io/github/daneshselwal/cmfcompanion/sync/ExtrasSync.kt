@@ -105,6 +105,12 @@ object ExtrasSync {
         update(ctx) { copy(sportDetect = on) }
     }
 
+    /** Just the voice button's state (the device page reads it on its own). */
+    suspend fun readVoiceButton(ctx: Context) = WatchLink.use { c ->
+        val v = ask(c, "voice button", Cmd.VOICE_BUTTON, Extras.GET, Cmd.VOICE_BUTTON_RET, Extras::flagReply)
+        if (v != null) update(ctx) { copy(voiceButton = v) }
+    }
+
     /** The watch's voice button; when on, pressing it opens Claude voice on the phone (see ClaudeVoice). */
     suspend fun setVoiceButton(ctx: Context, on: Boolean) = WatchLink.use { c ->
         set(c, "voice button", Cmd.VOICE_BUTTON, Extras.setFlag(on), Cmd.VOICE_BUTTON_RET)
