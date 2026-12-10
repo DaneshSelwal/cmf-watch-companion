@@ -129,6 +129,19 @@ object Features {
     fun unitLength(metric: Boolean) = byteArrayOf(0x01, if (metric) 0 else 1)
     fun unitTemperature(celsius: Boolean) = byteArrayOf(0x01, if (celsius) 0 else 1)
     fun timeFormat(is24h: Boolean) = byteArrayOf(if (is24h) 0 else 1)
+    /**
+     * GPS_COORDS (ffff/906a), the answer to LOCATION_REQUEST: time (s), longitude, latitude, altitude, each a
+     * big-endian 32-bit value; the three coordinates are × 10,000,000 (firmware divides by 1e7).
+     * Altitude is wrapped to 32 bits exactly as Nothing X does.
+     */
+    fun location(epochSeconds: Long, lat: Double, lon: Double, altitudeM: Double): ByteArray =
+        ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
+            .putInt(epochSeconds.toInt())
+            .putInt((lon * 1e7).toLong().toInt())
+            .putInt((lat * 1e7).toLong().toInt())
+            .putInt((altitudeM * 1e7).toLong().toInt())
+            .array()
+
     fun wakeOnLift(on: Boolean) = byteArrayOf(if (on) 1 else 0)
 
     /**

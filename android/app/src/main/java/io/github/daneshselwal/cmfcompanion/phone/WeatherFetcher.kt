@@ -30,6 +30,9 @@ object WeatherFetcher {
     /** Why the last [fetch] returned nothing (for the log). */
     @Volatile var lastProblem = ""
 
+    /** The phone's position for the watch (same sources as weather). */
+    suspend fun locationFor(context: Context): Location? = location(context)
+
     /** A saved position under 6 hours old, else a fresh one from the network/GPS (up to 20 s). */
     @Suppress("MissingPermission")
     private suspend fun location(context: Context): Location? {

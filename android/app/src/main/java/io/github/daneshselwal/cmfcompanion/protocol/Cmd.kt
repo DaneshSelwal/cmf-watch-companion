@@ -58,6 +58,8 @@ enum class Cmd(val cmd1: Int, val cmd2: Int) {
     FIRMWARE_VERSION_RET(0xffff, 0x0006),
     GOALS_SET(0x005e, 0x0001),
     GPS_COORDS(0xffff, 0x906a),
+    /** The watch asks for the phone's position (e.g. when a workout starts); answer with GPS_COORDS. */
+    LOCATION_REQUEST(0xffff, 0xa06a),
     HEART_MONITORING_ALERTS(0xffff, 0x9059),
     HEART_MONITORING_ENABLED_GET(0x009b, 0x0002),
     HEART_MONITORING_ENABLED_SET(0x009b, 0x0001),

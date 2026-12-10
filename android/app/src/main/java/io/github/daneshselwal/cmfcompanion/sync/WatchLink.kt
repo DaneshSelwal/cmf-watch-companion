@@ -135,6 +135,14 @@ object WatchLink {
                     ?: AppLog.add("watch music button with unknown code ${m.payload.joinToString("") { "%02x".format(it) }}")
             }
             Cmd.QUICK_REPLY_EVENT -> io.github.daneshselwal.cmfcompanion.phone.QuickReplyBridge.handle(app, m.payload)
+            Cmd.LOCATION_REQUEST -> post("location for the watch", connectIfNeeded = false) { c ->
+                val loc = io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher.locationFor(app)
+                if (loc == null) AppLog.add("watch asked for location: none available (${io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher.lastProblem})")
+                else {
+                    c.send(Cmd.GPS_COORDS, Features.location(System.currentTimeMillis() / 1000, loc.latitude, loc.longitude, loc.altitude))
+                    AppLog.add("watch asked for location: sent (accuracy ${loc.accuracy.toInt()} m)")
+                }
+            }
             else -> {}
         }
     }

@@ -150,7 +150,7 @@ class WatchConnection(private val context: Context, private val log: (String) ->
                         latestBattery = b
                         onBattery?.invoke(b)
                     }
-                    Cmd.FIND_PHONE, Cmd.MUSIC_BUTTON, Cmd.MUSIC_INFO_ACK, Cmd.QUICK_REPLY_EVENT -> onEvent?.invoke(m)
+                    Cmd.FIND_PHONE, Cmd.MUSIC_BUTTON, Cmd.MUSIC_INFO_ACK, Cmd.QUICK_REPLY_EVENT, Cmd.LOCATION_REQUEST -> onEvent?.invoke(m)
                     else -> incoming.trySend(m)
                 }
             }
