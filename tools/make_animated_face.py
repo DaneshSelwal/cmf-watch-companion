@@ -175,7 +175,7 @@ def day_frame(s: int, dark: bool = False) -> Image.Image:
     # tap marks under the hand that is down
     hx = hand[0] + 4
     d.line([(hx, 322), (hx + 5, 317)], fill=(240, 160, 120), width=2)
-    if os.environ.get("CODE_BITS"):  # floating ( ) { } </> blurred into a streak on the watch; off by default
+    if not os.environ.get("NO_CODE_BITS"):   # floating ( ) { } </> (the boss wants them)
         code_bits(d, s, TYPING_FRAMES)
     return im
 
