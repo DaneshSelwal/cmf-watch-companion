@@ -70,7 +70,7 @@ object ClaudeVoice {
     fun intent(ctx: Context): Intent? {
         val pm = ctx.packageManager
         val tries = listOf(
-            Intent(Intent.ACTION_VOICE_COMMAND).setPackage(CLAUDE),
+            Intent("android.intent.action.VOICE_ASSIST").setPackage(CLAUDE),
             Intent(Intent.ACTION_ASSIST).setPackage(CLAUDE),
         )
         val found = tries.firstOrNull { it.resolveActivity(pm) != null } ?: pm.getLaunchIntentForPackage(CLAUDE)

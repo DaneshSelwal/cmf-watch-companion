@@ -106,5 +106,18 @@
         <receiver
             android:name=".phone.FindStopReceiver"
             android:exported="false" />
+        <!-- The watch's voice-assistant button opens Claude (see VoiceToClaudeActivity) -->
+        <activity
+            android:name=".ai.VoiceToClaudeActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:label="Claude voice"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

@@ -150,37 +150,17 @@ fun WatchTab(
             }
             if (vm.paired) TileGrid(NX_TILES) { (title, p), mod ->
                 when {
-                    // Nothing X's "ChatGPT voice": the same watch button, but it opens Claude voice on the phone
-                    p == null -> {
-                        val extras by io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.state.collectAsState()
-                        val on = extras.voiceButton == true
-                        val linked by vm.connected.collectAsState()
-                        LaunchedEffect(linked, extras.voiceButton == null) {
-                            io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.load(ctx)
-                            if (linked && extras.voiceButton == null) runCatching { io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.readVoiceButton(ctx) }
-                        }
-                        GridTile(
-                            title, mod,
-                            sub = when {
-                                extras.voiceButton == null -> "Connect the watch to read"
-                                on -> "Press the watch's voice button"
-                                else -> "Off"
-                            },
-                            glyph = "✳", glyphColor = androidx.compose.ui.graphics.Color(0xFFD97757), height = 140.dp,
-                            trailing = {
-                                androidx.compose.material3.Switch(checked = on, enabled = !vm.busy, onCheckedChange = { v ->
-                                    if (v && !android.provider.Settings.canDrawOverlays(ctx)) {
-                                        // Android lets an app open Claude from the background only with this permission
-                                        runCatching {
-                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                android.net.Uri.parse("package:${ctx.packageName}")))
-                                        }
-                                    }
-                                    vm.extra("Claude voice") { io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.setVoiceButton(this, v) }
-                                })
-                            },
-                        )
-                    }
+                    // Nothing X's "ChatGPT voice" is hard-wired to ChatGPT by Nothing OS; Claude comes in
+                    // through the watch's voice-assistant button instead (VoiceToClaudeActivity). Tap to try it.
+                    p == null -> GridTile(
+                        title, mod, sub = "Watch voice assistant → Claude",
+                        glyph = "✳", glyphColor = androidx.compose.ui.graphics.Color(0xFFD97757), height = 140.dp,
+                        onClick = {
+                            runCatching {
+                                ctx.startActivity(android.content.Intent(ctx, io.github.daneshselwal.cmfcompanion.ai.VoiceToClaudeActivity::class.java))
+                            }
+                        },
+                    )
                     p == Page.WORKOUTS -> GridTile(title, mod, sub = "Workouts on the watch", glyph = "⤨", height = 140.dp, onClick = { page = p })
                     p == Page.REMINDERS -> GridTile(title, mod, sub = "Stand up, drink water", glyph = "☰", height = 140.dp, onClick = { page = p })
                     p == Page.ADVANCED -> GridTile(title, mod, sub = vm.info.name ?: "CMF watch", glyph = "ⓘ", height = 140.dp, onClick = { page = p })
