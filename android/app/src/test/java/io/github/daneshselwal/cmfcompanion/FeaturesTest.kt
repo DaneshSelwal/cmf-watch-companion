@@ -45,6 +45,13 @@ class FeaturesTest {
         assertEquals(131, Features.music(2, 5, 15, "Song", "Artist").size)
         assertEquals(MusicButton.NEXT, Features.musicButton(byteArrayOf(1, 2)))
         assertEquals(MusicButton.VOLUME_DOWN, Features.musicButton(byteArrayOf(0, 3)))
+        // Codes the watch actually sent on 10 Dec.
+        assertEquals(MusicButton.PAUSE, Features.musicButton(byteArrayOf(1, 0)))
+        assertEquals(MusicButton.PLAY, Features.musicButton(byteArrayOf(1, 1)))
+        assertEquals(MusicButton.NEXT, Features.musicButton(byteArrayOf(2, 1)))
+        assertEquals(MusicButton.PREVIOUS, Features.musicButton(byteArrayOf(2, 0)))
+        assertEquals(MusicButton.VOLUME_UP, Features.musicButton(byteArrayOf(3, 1)))
+        assertEquals(MusicButton.VOLUME_DOWN, Features.musicButton(byteArrayOf(3, 0)))
     }
 
     @Test fun reminderAndAlerts() {

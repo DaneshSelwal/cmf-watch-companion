@@ -105,7 +105,15 @@ object Features {
 
     fun musicButton(p: ByteArray): MusicButton? {
         if (p.size < 2) return null
+        // [action, value], as the watch sends it (seen on the phone 10 Dec): 01 play/pause, 02 track, 03 volume;
+        // value 1 = play / next / up, 0 = pause / previous / down.
         return when (((p[0].toInt() and 0xFF) shl 8) or (p[1].toInt() and 0xFF)) {
+            0x0100 -> MusicButton.PAUSE
+            0x0201 -> MusicButton.NEXT
+            0x0200 -> MusicButton.PREVIOUS
+            0x0301 -> MusicButton.VOLUME_UP
+            0x0300 -> MusicButton.VOLUME_DOWN
+            // The older table (bytes the other way round), kept in case some firmware sends it.
             0x0003 -> MusicButton.VOLUME_DOWN
             0x0103 -> MusicButton.VOLUME_UP
             0x0001 -> MusicButton.PAUSE
