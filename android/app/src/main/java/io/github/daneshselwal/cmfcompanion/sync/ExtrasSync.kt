@@ -20,6 +20,7 @@ object ExtrasSync {
         val dnd: Boolean? = null,
         val vitality: Boolean? = null,
         val sportDetect: Boolean? = null,
+        val voiceButton: Boolean? = null,
         val sleepTarget: Int? = null,
         val sports: List<Int>? = null,
         val cities: List<Int>? = null,
@@ -66,6 +67,7 @@ object ExtrasSync {
             dnd = ask(c, "do not disturb", Cmd.DO_NOT_DISTURB_GET, ByteArray(0), Cmd.DO_NOT_DISTURB, Extras::dndReply) ?: old.dnd,
             vitality = ask(c, "vitality", Cmd.VITALITY, Extras.GET, Cmd.VITALITY_RET, Extras::flagReply) ?: old.vitality,
             sportDetect = ask(c, "workout detection", Cmd.SPORT_DETECT, Extras.GET, Cmd.SPORT_DETECT_RET, Extras::flagReply) ?: old.sportDetect,
+            voiceButton = ask(c, "voice button", Cmd.VOICE_BUTTON, Extras.GET, Cmd.VOICE_BUTTON_RET, Extras::flagReply) ?: old.voiceButton,
             sleepTarget = ask(c, "sleep target", Cmd.SLEEP_TARGET, Extras.GET, Cmd.SLEEP_TARGET_RET, Extras::sleepTargetReply) ?: old.sleepTarget,
             sports = ask(c, "workout list", Cmd.SPORTS_GET, ByteArray(0), Cmd.SPORTS_SET, Extras::sportsReply) ?: old.sports,
             cities = ask(c, "world clock", Cmd.WORLD_CLOCK, Extras.GET, Cmd.WORLD_CLOCK_RET, Extras::worldClockReply) ?: old.cities,
@@ -101,6 +103,12 @@ object ExtrasSync {
     suspend fun setSportDetect(ctx: Context, on: Boolean) = WatchLink.use { c ->
         set(c, "workout detection", Cmd.SPORT_DETECT, Extras.setFlag(on), Cmd.SPORT_DETECT_RET)
         update(ctx) { copy(sportDetect = on) }
+    }
+
+    /** The watch's voice button; when on, pressing it opens Claude voice on the phone (see ClaudeVoice). */
+    suspend fun setVoiceButton(ctx: Context, on: Boolean) = WatchLink.use { c ->
+        set(c, "voice button", Cmd.VOICE_BUTTON, Extras.setFlag(on), Cmd.VOICE_BUTTON_RET)
+        update(ctx) { copy(voiceButton = on) }
     }
 
     suspend fun setSleepTarget(ctx: Context, minutes: Int) = WatchLink.use { c ->
@@ -177,6 +185,7 @@ object ExtrasSync {
         s.dnd?.let { put("dnd", it) }
         s.vitality?.let { put("vitality", it) }
         s.sportDetect?.let { put("sportDetect", it) }
+        s.voiceButton?.let { put("voiceButton", it) }
         s.sleepTarget?.let { put("sleepTarget", it) }
         s.sports?.let { put("sports", JSONArray(it)) }
         s.cities?.let { put("cities", JSONArray(it)) }
@@ -201,6 +210,7 @@ object ExtrasSync {
         dnd = o.boolOrNull("dnd"),
         vitality = o.boolOrNull("vitality"),
         sportDetect = o.boolOrNull("sportDetect"),
+        voiceButton = o.boolOrNull("voiceButton"),
         sleepTarget = o.intOrNull("sleepTarget"),
         sports = ints(o.optJSONArray("sports")),
         cities = ints(o.optJSONArray("cities")),

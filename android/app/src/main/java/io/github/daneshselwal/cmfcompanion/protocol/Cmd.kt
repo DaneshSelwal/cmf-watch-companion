@@ -123,7 +123,10 @@ enum class Cmd(val cmd1: Int, val cmd2: Int) {
     SLEEP_TARGET(0xffff, 0x9074),
     SLEEP_TARGET_RET(0xffff, 0xa074),
     SPORT_DETECT(0xffff, 0x907a),
-    SPORT_DETECT_RET(0xffff, 0xa07a);
+    SPORT_DETECT_RET(0xffff, 0xa07a),
+    /** The watch's voice button (Nothing calls it "ChatGPT voice"): [00] read, [01 x] set; firmware 908a handler. */
+    VOICE_BUTTON(0xffff, 0x908a),
+    VOICE_BUTTON_RET(0xffff, 0xa08a);
 
     companion object {
         private val byCodes = entries.associateBy { (it.cmd1 shl 16) or it.cmd2 }

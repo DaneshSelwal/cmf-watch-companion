@@ -47,12 +47,14 @@ class WatchService : Service() {
             return START_NOT_STICKY
         }
         io.github.daneshselwal.cmfcompanion.phone.NotifyListener.rebind(this)
+        io.github.daneshselwal.cmfcompanion.ai.ClaudeVoice.listen(this)
         if (loop?.isActive != true) loop = scope.launch { run() }
         return START_STICKY
     }
 
     override fun onDestroy() {
         scope.cancel()
+        io.github.daneshselwal.cmfcompanion.ai.ClaudeVoice.stop(this)
         WatchLink.drop()
         super.onDestroy()
     }

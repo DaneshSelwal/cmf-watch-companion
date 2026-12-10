@@ -86,9 +86,9 @@ private enum class Page(val title: String, val sub: String, val glyph: String) {
     MY_PAGE("My page", "Claude, appearance, permissions", "☺"),
 }
 
-// Nothing X's device page: these eight tiles, in this order (ChatGPT voice is a switch tile).
+// Nothing X's device page: these eight tiles, in this order ("ChatGPT voice" becomes "Claude voice", a switch tile).
 private val NX_TILES: List<Pair<String, Page?>> = listOf(
-    "Common sports" to Page.WORKOUTS, "Claude" to null,
+    "Common sports" to Page.WORKOUTS, "Claude voice" to null,
     "Health monitoring" to Page.HEALTH, "Notifications" to Page.NOTIFICATIONS,
     "Widgets" to Page.CARDS, "Reminder" to Page.REMINDERS,
     "Device Settings" to Page.DEVICE_SETTINGS, "About" to Page.ADVANCED,
@@ -151,16 +151,29 @@ fun WatchTab(
             if (vm.paired) TileGrid(NX_TILES) { (title, p), mod ->
                 when {
                     // Where Nothing X has "ChatGPT voice": open the Claude app on the phone
+                    // Nothing X's "ChatGPT voice": the same watch button, but it opens Claude voice on the phone
                     p == null -> {
-                        val claude = remember { ctx.packageManager.getLaunchIntentForPackage("com.anthropic.claude") }
+                        val extras by io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.state.collectAsState()
+                        val on = extras.voiceButton == true
                         GridTile(
-                            title, mod, sub = if (claude != null) "Talk to Claude on your phone" else "Install the Claude app",
+                            title, mod,
+                            sub = when {
+                                extras.voiceButton == null -> "Connect the watch to read"
+                                on -> "Press the watch's voice button"
+                                else -> "Off"
+                            },
                             glyph = "✳", glyphColor = androidx.compose.ui.graphics.Color(0xFFD97757), height = 140.dp,
-                            onClick = {
-                                runCatching {
-                                    ctx.startActivity(claude ?: android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("market://details?id=com.anthropic.claude")))
-                                }
+                            trailing = {
+                                androidx.compose.material3.Switch(checked = on, enabled = !vm.busy, onCheckedChange = { v ->
+                                    if (v && !android.provider.Settings.canDrawOverlays(ctx)) {
+                                        // Android lets an app open Claude from the background only with this permission
+                                        runCatching {
+                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                android.net.Uri.parse("package:${ctx.packageName}")))
+                                        }
+                                    }
+                                    vm.extra("Claude voice") { io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.setVoiceButton(this, v) }
+                                })
                             },
                         )
                     }
