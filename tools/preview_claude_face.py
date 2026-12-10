@@ -22,7 +22,7 @@ row(im, "3.6", 71, *F.DIST_BOX); row(im, "6,240", 73, *F.STEPS_BOX)
 if len(sys.argv) > 4:   # sleep row: [bed]  7H 36M
     hrs, mins = sys.argv[4].split(":")
     parts = [F.bed_icon(), Image.new("RGBA", (6, 34))] + [img(2 + int(c)) for c in hrs] + \
-            [Image.new("RGBA", (8, 34)), F.M.label(F.THEME, "H", 22, 34, F.THEME["dim"]), Image.new("RGBA", (8, 34))] + \
+            [Image.new("RGBA", (8, 34)), F.M.label(F.THEME, "H", 22, 34, F.THEME["dim"]), Image.new("RGBA", (6, 34))] + \
             [img(2 + int(c)) for c in mins] + [Image.new("RGBA", (8, 34)), F.M.label(F.THEME, "M", 26, 34, F.THEME["dim"])]
     x = F.SLEEP_BOX[0] + 228 - sum(p.width for p in parts)
     for p in parts: im.alpha_composite(p, (x, F.SLEEP_BOX[1])); x += p.width

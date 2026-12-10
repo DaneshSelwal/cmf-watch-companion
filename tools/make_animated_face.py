@@ -417,7 +417,7 @@ TYPING_TERMS = DAY_TERMS + EVENING_TERMS
 NIGHT_TERMS = [((0x07, GE, 23),), ((0x07, LE, 5),), ((0x07, EQ, 22), (0x0B, GE, 45))]          # 22:45-05:59
 TIME_BOX, DATE_XY, WDAY_XY = (196, 150, 248), (322, 236), (370, 239)
 TEMP_BOX, DIST_BOX, STEPS_BOX = (286, 278), (166, 366), (112, 406)
-SLEEP_BOX = (172, 322)          # last night's sleep, in the gap between temperature and distance
+SLEEP_BOX = (196, 322)          # last night's sleep, in the gap between temperature and distance
 
 
 def bed_icon(h=34) -> Image.Image:

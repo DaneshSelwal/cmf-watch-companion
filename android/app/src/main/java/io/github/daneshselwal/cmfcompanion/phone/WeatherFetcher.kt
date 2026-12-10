@@ -33,9 +33,9 @@ object WeatherFetcher {
     /** A saved position under 6 hours old, else a fresh one from the network/GPS (up to 20 s). */
     @Suppress("MissingPermission")
     private suspend fun location(context: Context): Location? {
-        if (!hasLocationPermission(context)) { lastProblem = "location permission not given"; return null }
+        if (!hasLocationPermission(context)) { lastProblem = "location permission not given"; return remembered(context) }
         val lm = context.getSystemService(LocationManager::class.java)
-        if (!lm.isLocationEnabled) { lastProblem = "phone location is switched off"; return null }
+        if (!lm.isLocationEnabled) { lastProblem = "phone location is switched off"; return remembered(context) }
         val saved = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
         if (saved != null && System.currentTimeMillis() - saved.time < 6 * 3600_000) return saved
         val providers = listOf(LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
@@ -52,13 +52,29 @@ object WeatherFetcher {
             }
             if (fresh != null) return fresh
         }
-        if (saved == null) lastProblem = "the phone could not find its location"
-        return saved
+        if (saved != null) return saved
+        // Android hides the location from apps in the background: use the last place that worked,
+        // so the watch keeps its temperature overnight instead of going blank.
+        remembered(context)?.let { return it }
+        lastProblem = "the phone could not find its location"
+        return null
+    }
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("weather_place", Context.MODE_PRIVATE)
+
+    private fun remember(context: Context, loc: Location) =
+        prefs(context).edit().putFloat("lat", loc.latitude.toFloat()).putFloat("lon", loc.longitude.toFloat()).apply()
+
+    private fun remembered(context: Context): Location? {
+        val p = prefs(context)
+        if (!p.contains("lat")) return null
+        return Location("saved").apply { latitude = p.getFloat("lat", 0f).toDouble(); longitude = p.getFloat("lon", 0f).toDouble(); time = 0 }
     }
 
     suspend fun fetch(context: Context): WeatherNow? = withContext(Dispatchers.IO) {
         lastProblem = ""
         val loc = location(context) ?: return@withContext null
+        if (loc.provider != "saved") remember(context, loc)
         val lat = "%.2f".format(Locale.US, loc.latitude)
         val lon = "%.2f".format(Locale.US, loc.longitude)
         val url = URL(
