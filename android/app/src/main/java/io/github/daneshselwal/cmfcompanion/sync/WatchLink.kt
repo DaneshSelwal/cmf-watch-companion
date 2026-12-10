@@ -43,9 +43,29 @@ object WatchLink {
             c.drain()
             block(c)
         } catch (e: Exception) {
-            if (!c.isConnected) drop()
-            throw e
+            if (!deadLink(e)) {
+                if (!c.isConnected) drop()
+                throw e
+            }
+            // Android closed the Bluetooth link under us (e.g. a Bluetooth restart) but the connection still
+            // looks open. Without this, every later send reused the dead link and failed (seen 10 Dec, 17:22-20:40).
+            AppLog.add("Bluetooth link closed by Android: reconnecting and trying again")
+            drop()
+            val fresh = ensure()
+            fresh.drain()
+            block(fresh)
         }
+    }
+
+    /** True when the failure means Android's Bluetooth objects are gone, not a watch error. */
+    internal fun deadLink(e: Throwable?): Boolean {
+        var t = e
+        repeat(6) {
+            if (t == null) return false
+            if (t is android.os.DeadObjectException || t?.javaClass?.simpleName == "DeadObjectException") return true
+            t = t?.cause
+        }
+        return false
     }
 
     /** Like [use], but only if already connected; returns false instead of connecting. */
@@ -81,7 +101,7 @@ object WatchLink {
     }
 
     fun drop() {
-        conn?.close()
+        runCatching { conn?.close() } // closing a dead link can throw too
         conn = null
         _connected.value = false
     }
