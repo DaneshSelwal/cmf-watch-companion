@@ -433,30 +433,31 @@ def bed_icon(h=34) -> Image.Image:
     return im
 
 
-def sleep_row(add, row_template: W.Node) -> W.Node:
-    """[bed] Hh MMm from the watch's sleep values (0x42 hours, 0x43 minutes, as Nothing's Multifunction face)."""
-    import copy
-    box = copy.deepcopy(next(c for c in row_template.children if c.tag == 0x48))
-    box.value = struct.pack("<hh", *SLEEP_BOX) + box.value[4:]
-    digits = next(c for c in row_template.children if c.tag == 0x60)
+def sleep_label(digit_img, text: str, unit: str) -> Image.Image:
+    """'7' + 'H' drawn with the face's own row digits and the dim unit font, as one picture."""
+    parts = [digit_img(int(c)) for c in text] + [Image.new("RGBA", (5, 34)), M.label(THEME, unit, 22 if unit == "H" else 26, 34, THEME["dim"])]
+    im = Image.new("RGBA", (sum(p.width for p in parts), 34))
+    x = 0
+    for p in parts:
+        im.alpha_composite(p.convert("RGBA"), (x, 0)); x += p.width
+    return im
 
-    def number(vid, fmt):
-        n = copy.deepcopy(digits)
-        st = n.children[0]
-        meta = bytearray(st.value[4:18]); meta[9] = vid; meta[10] = 0; meta[11:14] = bytes(3)
-        st.value = st.value[:4] + bytes(meta) + st.value[18:]
-        n.children = [st, W.Node(0x40, bytes([fmt]))]
-        return n
 
-    dim = THEME["dim"]
-    unit = lambda t, w: image_widget(8, 0, bytes(14), [add(M.label(THEME, t, w, 34, dim))])
-    kids = [box, image_widget(0, 0, bytes(14), [add(bed_icon())]),
-            image_widget(0, 0, bytes(14), [add(Image.new("RGBA", (6, 34), (0, 0, 0, 0)))]),
-            number(0x42, 0x02), unit("H", 22), image_widget(0, 0, bytes(14), [add(Image.new("RGBA", (6, 34), (0, 0, 0, 0)))]),
-            number(0x43, 0x82), unit("M", 26)]
-    g = W.Node(0x68, b"", children=kids)
-    relink(g)
-    return g
+def sleep_row(add, digit_img) -> list:
+    """[bed] 7H 39M from the watch's sleep values (0x42 hours, 0x43 minutes). Every value is a
+    ready picture the watch picks by number (like the seconds), so the watch does no layout."""
+    hrs = [sleep_label(digit_img, str(h), "H") for h in range(25)]
+    mins = [sleep_label(digit_img, "%02d" % m, "M") for m in range(60)]
+    hw, mw = max(i.width for i in hrs), max(i.width for i in mins)
+    def pad(i, w, right):   # same size pictures; hours sit right against the minutes
+        c = Image.new("RGBA", (w, 34)); c.alpha_composite(i, (w - i.width if right else 0, 0)); return c
+    x_end = SLEEP_BOX[0] + 228
+    x_m = x_end - mw; x_h = x_m - 10 - hw; x_bed = x_h - 34
+    y = SLEEP_BOX[1]
+    meta = lambda v, n: bytes(9) + bytes([v, 0]) + n.to_bytes(3, "little")
+    return [image_widget(x_bed, y, bytes(14), [add(bed_icon())]),
+            image_widget(x_h, y, meta(0x42, 24), [add(pad(i, hw, True)) for i in hrs]),
+            image_widget(x_m, y, meta(0x43, 59), [add(pad(i, mw, False)) for i in mins])]
 
 
 def jpeg(img: Image.Image) -> bytes:
@@ -614,7 +615,7 @@ def build(template: bytes):
                        image_widget(box[0], box[1], meta_s, night_ticks, cond(*SUN_DOWN))]
             rest = [date, wday, time_, temp] + row_dist + row_steps   # third row (heart rate) dropped
             if os.environ.get("SLEEP"):
-                rest.append(sleep_row(add, kids[9]))
+                rest += sleep_row(add, lambda d: R[2 + d].image())
             tick = None
         main.children = kids[:2] + anims + sky + ([tick] if tick else []) + rest + hands
     else:

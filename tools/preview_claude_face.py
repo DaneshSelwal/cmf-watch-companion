@@ -19,12 +19,16 @@ im.alpha_composite(img(2), F.DATE_XY); im.alpha_composite(img(11), (F.DATE_XY[0]
 x = F.TEMP_BOX[0] + 136 - (40 + 8 + 66); y = F.TEMP_BOX[1]; im.alpha_composite(img(44), (x, y)); x += 48
 for g in (34, 37, 42): im.alpha_composite(img(g), (x, y)); x += 22
 row(im, "3.6", 71, *F.DIST_BOX); row(im, "6,240", 73, *F.STEPS_BOX)
-if len(sys.argv) > 4:   # sleep row: [bed]  7H 36M
-    hrs, mins = sys.argv[4].split(":")
-    parts = [F.bed_icon(), Image.new("RGBA", (6, 34))] + [img(2 + int(c)) for c in hrs] + \
-            [Image.new("RGBA", (8, 34)), F.M.label(F.THEME, "H", 22, 34, F.THEME["dim"]), Image.new("RGBA", (6, 34))] + \
-            [img(2 + int(c)) for c in mins] + [Image.new("RGBA", (8, 34)), F.M.label(F.THEME, "M", 26, 34, F.THEME["dim"])]
-    x = F.SLEEP_BOX[0] + 228 - sum(p.width for p in parts)
-    for p in parts: im.alpha_composite(p, (x, F.SLEEP_BOX[1])); x += p.width
+if len(sys.argv) > 4:   # sleep row, drawn from the face's own widgets (bed, 0x42 hours, 0x43 minutes)
+    import struct
+    hrs, mins = (int(v) for v in sys.argv[4].split(":"))
+    for top in wf.tree[0].children:
+        if top.tag != 0x30 or not top.children: continue
+        st = top.children[0]
+        if st.tag != 0x01 or not st.ref or len(st.value) < 18: continue
+        x, y = struct.unpack_from("<hh", st.value, 0); vid = st.value[4 + 9]; pics = st.ref[2]
+        if vid == 0x42: im.alpha_composite(img(pics[hrs]), (x, y))
+        elif vid == 0x43: im.alpha_composite(img(pics[mins]), (x, y))
+        elif vid == 0 and len(pics) == 1 and (x, y)[1] == F.SLEEP_BOX[1]: im.alpha_composite(img(pics[0]), (x, y))
 m = Image.new("L", im.size, 0); ImageDraw.Draw(m).ellipse([0, 0, 465, 465], fill=255)
 o = Image.new("RGBA", im.size, (0, 0, 0, 0)); o.paste(im, (0, 0), m); o.save(out)
