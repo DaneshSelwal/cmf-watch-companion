@@ -18,12 +18,11 @@ description: "A new Flutter module project."
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.14.2
+  sdk: ^3.10.0
 
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.0.0
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

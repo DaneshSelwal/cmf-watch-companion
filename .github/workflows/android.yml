@@ -26,6 +26,8 @@ jobs:
         if: hashFiles('flutter_ui/pubspec.yaml') != ''
         uses: subosito/flutter-action@v2
         with:
+          # 3.38 is the newest Flutter that works with the app's Gradle 8 / AGP 8.7 / Kotlin 2.1 tools.
+          flutter-version: 3.38.5
           channel: stable
       - name: Prepare the Flutter module
         if: hashFiles('flutter_ui/pubspec.yaml') != ''
