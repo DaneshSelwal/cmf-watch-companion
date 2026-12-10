@@ -58,20 +58,20 @@ private enum class Page(val title: String, val sub: String, val glyph: String) {
     HOME("Watch", "", ""),
     // On your wrist
     FACES("Watch faces", "Install, order and switch faces", "◐"),
-    CARDS("Cards", "Order of the cards beside the face", "▤"),
+    CARDS("Widgets", "Order of the cards beside the face", "▤"),
     WORLD_CLOCK("World clock", "Cities and their time", "◎"),
     WORKOUTS("Workouts", "Workout list and auto-detection", "▲"),
     DISPLAY("Display & units", "Raise to wake, time format, units, goal", "☀"),
     // Phone link
     NOTIFICATIONS("Notifications", "Messages, calls and app alerts", "◉"),
-    QUICK_REPLIES("Quick replies", "Answer messages from the watch", "❝"),
+    QUICK_REPLIES("Quick reply", "Answer messages from the watch", "❝"),
     CALLS("Calls & Bluetooth audio", "Talk on the watch, voice assistant", "✆"),
     MUSIC("Music & find phone", "Control music, ring your phone", "♫"),
     CAMERA("Camera remote", "Take photos from the watch", "◘"),
-    CONTACTS("Contacts", "Favourite contacts on the watch", "☺"),
+    CONTACTS("Frequent contacts", "Favourite contacts on the watch", "☺"),
     // Health
     HEALTH("Health monitoring", "Heart rate, SpO₂, stress, vitality, alerts", "♥"),
-    SLEEP("Sleep & do not disturb", "Sleep goal, silence the watch", "☾"),
+    SLEEP("Do Not Disturb & sleep", "Sleep goal, silence the watch", "☾"),
     REMINDERS("Reminders", "Stand up and drink water", "◷"),
     WOMEN("Women's health", "Cycle tracking on the watch", "✿"),
     // Plan
@@ -96,8 +96,8 @@ private val NX_TILES: List<Pair<String, Page?>> = listOf(
 
 // What Nothing X keeps under Device Settings, plus our extra watch features.
 private val DEVICE_SETTINGS_PAGES = listOf(
-    Page.CONTACTS, Page.QUICK_REPLIES, Page.DISPLAY, Page.SLEEP, Page.MUSIC, Page.WEATHER,
-    Page.WORLD_CLOCK, Page.FACES, Page.ALARMS, Page.TODO, Page.WOMEN, Page.CALLS, Page.CAMERA,
+    Page.CONTACTS, Page.QUICK_REPLIES, Page.SLEEP, Page.WORLD_CLOCK, Page.MUSIC,
+    Page.DISPLAY, Page.WEATHER, Page.FACES, Page.ALARMS, Page.TODO, Page.WOMEN, Page.CALLS, Page.CAMERA,
 )
 private val MY_PAGE_PAGES = listOf(Page.CLAUDE, Page.APPEARANCE)
 
@@ -326,7 +326,7 @@ private fun NotificationsPage(vm: WatchViewModel) {
         SectionTitle("Notification access")
         Text(
             if (granted) "Granted. Notifications are forwarded while the watch is connected."
-            else "Android needs you to allow notification access for CMF Companion. Find it in the list and switch it on.",
+            else "Android needs you to allow notification access for Everything X. Find it in the list and switch it on.",
             color = Palette.Dim, fontSize = 13.sp,
         )
         OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {

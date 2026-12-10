@@ -53,7 +53,7 @@ class WatchReport(private val ctx: Context, private val dao: HealthDao) {
     suspend fun build(status: (String) -> Unit): String {
         line("# CMF Watch report")
         line()
-        line("Generated ${ts.format(Date())} by CMF Companion ${runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"}. Read-only: no settings, firmware, reset or watch-face commands were sent.")
+        line("Generated ${ts.format(Date())} by Everything X ${runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"}. Read-only: no settings, firmware, reset or watch-face commands were sent.")
         line()
         line("## Phone")
         line("- ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")

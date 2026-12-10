@@ -102,7 +102,7 @@ fun SetupScreen(onDone: () -> Unit) {
         Step(
             3, "Notification access",
             "Lets the app copy your WhatsApp, SMS, call and other alerts to the watch, and control music. " +
-                "Find \"CMF Companion\" in the list and switch it on.",
+                "Find \"Everything X\" in the list and switch it on.",
             access,
             extra = {
                 Panel {

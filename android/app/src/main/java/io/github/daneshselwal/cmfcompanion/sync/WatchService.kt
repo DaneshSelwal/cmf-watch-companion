@@ -87,7 +87,7 @@ class WatchService : Service() {
 
     private fun notification(text: String) = NotificationCompat.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.ic_launcher_monochrome)
-        .setContentTitle("CMF Companion")
+        .setContentTitle("Everything X")
         .setContentText(text)
         .setOngoing(true)
         .setPriority(NotificationCompat.PRIORITY_MIN)

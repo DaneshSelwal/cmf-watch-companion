@@ -96,7 +96,7 @@ class NotifyListener : NotificationListenerService() {
 
         /** Send a test notification straight to the watch. */
         suspend fun sendTest() = WatchLink.use { c ->
-            c.send(Cmd.APP_NOTIFICATION, Features.notification(255, System.currentTimeMillis() / 1000, "CMF Companion", "Test notification: if you can read this, alerts work."))
+            c.send(Cmd.APP_NOTIFICATION, Features.notification(255, System.currentTimeMillis() / 1000, "Everything X", "Test notification: if you can read this, alerts work."))
             AppLog.add("test notification sent to watch")
         }
 
