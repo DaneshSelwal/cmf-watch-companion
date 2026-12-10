@@ -64,6 +64,19 @@ object ClaudeVoice {
         }
     }
 
+    /**
+     * Ask Android to play call-type audio (Claude's voice mode) on the watch, the Bluetooth hands-free
+     * device, instead of the phone. Held by this app's long-running process; cleared after 15 minutes.
+     */
+    fun routeToWatch(ctx: Context) {
+        val am = ctx.applicationContext.getSystemService(android.media.AudioManager::class.java)
+        val bt = am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+        if (bt == null) { AppLog.add("watch voice: no Bluetooth hands-free device to play Claude on"); return }
+        val ok = runCatching { am.setCommunicationDevice(bt) }.getOrDefault(false)
+        AppLog.add("watch voice: Claude audio to ${bt.productName} ${if (ok) "requested" else "refused"}")
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ runCatching { am.clearCommunicationDevice() } }, 15 * 60_000L)
+    }
+
     fun stop(ctx: Context) {
         receiver?.let { runCatching { ctx.applicationContext.unregisterReceiver(it) } }
         receiver = null
