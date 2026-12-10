@@ -170,12 +170,12 @@ def day_frame(s: int, dark: bool = False) -> Image.Image:
     d = ImageDraw.Draw(im, "RGBA")
     chair(d)
     desk(d)
-    laptop(d, True, glow=1)
+    laptop(d, True, glow=0)          # no light beam: it smudged on the watch
     hand = bot(d, ORANGE[:3], eye="blink" if s == 5 else "open", arm_up=(s % 2, 1 - s % 2))
     # tap marks under the hand that is down
     hx = hand[0] + 4
     d.line([(hx, 322), (hx + 5, 317)], fill=(240, 160, 120), width=2)
-    if not os.environ.get("ORBIT"):
+    if os.environ.get("CODE_BITS"):  # floating ( ) { } </> blurred into a streak on the watch; off by default
         code_bits(d, s, TYPING_FRAMES)
     return im
 
