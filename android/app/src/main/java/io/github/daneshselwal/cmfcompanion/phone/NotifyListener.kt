@@ -45,7 +45,9 @@ class NotifyListener : NotificationListenerService() {
             sbn.isOngoing && !isCall -> "ongoing"
             category != null && category in SKIP_CATEGORIES -> "category $category"
             // A ringing call turns the screen on, so this filter must never apply to calls.
-            !isCall && s.forwardOnlyWhenScreenOff && getSystemService(PowerManager::class.java).isInteractive -> "screen is on"
+            // "In use" = screen on AND unlocked. A new message lights up the lock screen, so screen-on alone
+            // blocked every message while the phone was locked (10 Dec).
+            !isCall && s.forwardOnlyWhenScreenOff && phoneInUse() -> "phone unlocked and in use"
             else -> null
         }
         if (skip != null) {
@@ -105,4 +107,8 @@ class NotifyListener : NotificationListenerService() {
             Notification.CATEGORY_SYSTEM, Notification.CATEGORY_NAVIGATION, Notification.CATEGORY_STATUS,
         )
     }
+
+    private fun phoneInUse(): Boolean =
+        getSystemService(PowerManager::class.java).isInteractive &&
+            !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
 }

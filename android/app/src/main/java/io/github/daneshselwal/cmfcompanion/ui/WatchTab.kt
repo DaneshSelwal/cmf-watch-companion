@@ -329,7 +329,7 @@ private fun NotificationsPage(vm: WatchViewModel) {
     LaunchedEffect(Unit) { granted = vm.notificationAccessGranted() }
     Panel {
         Toggle("Send notifications to the watch", "WhatsApp, SMS, calls, email and other apps", vm.settings.forwardNotifications) { v -> vm.change(false) { forwardNotifications = v } }
-        Toggle("Only when the phone screen is off", "Skip alerts while you're using the phone", vm.settings.forwardOnlyWhenScreenOff) { v -> vm.change(false) { forwardOnlyWhenScreenOff = v } }
+        Toggle("Only when the phone is locked", "Skip alerts while the phone is unlocked and in use", vm.settings.forwardOnlyWhenScreenOff) { v -> vm.change(false) { forwardOnlyWhenScreenOff = v } }
         Toggle("Call alerts on the watch", "The watch's own incoming-call alert", vm.settings.callAlerts) { v -> vm.change { callAlerts = v } }
     }
     Panel {
