@@ -276,7 +276,14 @@ class _StageBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final entries = minutes.entries.where((e) => (e.value as num? ?? 0) > 0).toList();
+    // The engine keys stages by the watch's codes: 1 deep, 2 light, 3 REM, anything else awake.
+    const names = {'1': 'deep', '2': 'light', '3': 'rem'};
+    final byName = <String, num>{};
+    for (final e in minutes.entries) {
+      final k = names[e.key] ?? (colors.containsKey(e.key.toLowerCase()) ? e.key.toLowerCase() : 'awake');
+      byName[k] = (byName[k] ?? 0) + ((e.value as num?) ?? 0);
+    }
+    final entries = [for (final k in colors.keys) if ((byName[k] ?? 0) > 0) MapEntry<String, dynamic>(k, byName[k])];
     final total = entries.fold<num>(0, (a, e) => a + (e.value as num));
     if (total == 0) return const SizedBox.shrink();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -290,7 +297,7 @@ class _StageBar extends StatelessWidget {
       const SizedBox(height: 8),
       Wrap(spacing: 14, children: [
         for (final e in entries)
-          Text('${e.key[0].toUpperCase()}${e.key.substring(1)} ${(e.value as num).round()} min', style: const TextStyle(color: Ex.dim, fontSize: 12)),
+          Text('${e.key == 'rem' ? 'REM' : e.key[0].toUpperCase() + e.key.substring(1)} ${(e.value as num).round()} min', style: const TextStyle(color: Ex.dim, fontSize: 12)),
       ]),
     ]);
   }
