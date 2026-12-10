@@ -73,7 +73,10 @@ object ClaudeVoice {
             Intent("android.intent.action.VOICE_ASSIST").setPackage(CLAUDE),
             Intent(Intent.ACTION_ASSIST).setPackage(CLAUDE),
         )
-        val found = tries.firstOrNull { it.resolveActivity(pm) != null } ?: pm.getLaunchIntentForPackage(CLAUDE)
+        // Name the exact screen: with Claude also in a work profile, a bare intent shows a chooser.
+        val found = tries.firstNotNullOfOrNull { t ->
+            pm.queryIntentActivities(t, 0).firstOrNull()?.activityInfo?.let { Intent(t).setClassName(it.packageName, it.name) }
+        } ?: pm.getLaunchIntentForPackage(CLAUDE)
         return found?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
