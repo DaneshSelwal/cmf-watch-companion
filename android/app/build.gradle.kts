@@ -26,6 +26,14 @@ android {
         targetSdk = 35
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "0.1.0"
+        // Only 64-bit ARM phones (the Nothing Phone): keeps Flutter's engine to one copy.
+        ndk { abiFilters += "arm64-v8a" }
+    }
+    // The NDK Flutter installs; needed to strip debug symbols from Flutter's engine (otherwise ~350 MB).
+    ndkVersion = "28.2.13676358"
+    packaging {
+        // Vulkan debugging layer Flutter's debug engine brings along; not needed on the phone.
+        jniLibs { excludes += "**/libVkLayer_khronos_validation.so" }
     }
 
     signingConfigs {

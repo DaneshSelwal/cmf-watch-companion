@@ -2,7 +2,8 @@ package io.github.daneshselwal.cmfcompanion.ui
 
 import android.content.Intent
 import android.os.Bundle
-import io.flutter.embedding.android.FlutterActivity
+import androidx.lifecycle.ViewModelProvider
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
@@ -26,7 +27,10 @@ import kotlinx.coroutines.launch
  * engine (WatchLink / WatchSync / WatchSettings), reached over the "everythingx/engine" channel.
  * Detail screens not yet rewritten open the Kotlin (Compose) screens via "openNative".
  */
-class FlutterHost : FlutterActivity() {
+class FlutterHost : FlutterFragmentActivity() {
+    /** Same view model as the Kotlin screens: reconnects and syncs when the app comes to the front. */
+    private val vm by lazy { ViewModelProvider(this)[WatchViewModel::class.java] }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var stateSink: EventChannel.EventSink? = null
     private var watching: Job? = null
@@ -97,6 +101,11 @@ class FlutterHost : FlutterActivity() {
             "stepGoal" to s.stepGoal,
             "lastLog" to AppLog.lines.value.firstOrNull(),
         )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.onOpen()
     }
 
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
