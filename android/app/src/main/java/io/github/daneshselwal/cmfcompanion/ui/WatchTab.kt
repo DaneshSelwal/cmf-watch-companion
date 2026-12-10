@@ -138,7 +138,11 @@ fun WatchTab(
         val wanted = io.github.daneshselwal.cmfcompanion.MainActivity.startPage.also { io.github.daneshselwal.cmfcompanion.MainActivity.startPage = null }
         mutableStateOf(Page.entries.firstOrNull { it.name == wanted } ?: Page.HOME)
     }
-    BackHandler(enabled = page != Page.HOME) { page = parentOf(page) }
+    // Opened from a Flutter tile: going back from that screen returns to the Flutter screens.
+    val entry = remember { page.takeIf { it != Page.HOME } }
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    fun back() { if (page == entry && activity != null) activity.finish() else page = parentOf(page) }
+    BackHandler(enabled = page != Page.HOME) { back() }
     val settingsVersion = vm.settingsVersion // read so the screen redraws when settings change
 
     ScreenColumn {
@@ -180,7 +184,7 @@ fun WatchTab(
             }
         } else {
             // Nothing X sub-page: a back arrow, then the title in large serif type
-            Text("←", fontSize = 26.sp, modifier = Modifier.clickable { page = parentOf(page) })
+            Text("←", fontSize = 26.sp, modifier = Modifier.clickable { back() })
             Text(page.title, fontSize = 32.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
             if (vm.status.isNotEmpty()) Text(vm.status, color = Palette.Dim, fontSize = 12.sp)
             if (settingsVersion >= 0) when (page) {
