@@ -417,6 +417,46 @@ TYPING_TERMS = DAY_TERMS + EVENING_TERMS
 NIGHT_TERMS = [((0x07, GE, 23),), ((0x07, LE, 5),), ((0x07, EQ, 22), (0x0B, GE, 45))]          # 22:45-05:59
 TIME_BOX, DATE_XY, WDAY_XY = (196, 150, 248), (322, 236), (370, 239)
 TEMP_BOX, DIST_BOX, STEPS_BOX = (286, 278), (166, 366), (112, 406)
+SLEEP_BOX = (172, 322)          # last night's sleep, in the gap between temperature and distance
+
+
+def bed_icon(h=34) -> Image.Image:
+    """Small orange bed (headboard, pillow, blanket) for the sleep row."""
+    im = Image.new("RGBA", (30, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    o = (224, 135, 95, 255)
+    d.rounded_rectangle([1, 9, 5, 30], radius=2, fill=o)      # headboard
+    d.rectangle([1, 23, 29, 26], fill=o)                      # frame
+    d.rectangle([26, 23, 29, 30], fill=o)                     # foot leg
+    d.ellipse([7, 15, 13, 21], fill=o)                        # head on the pillow
+    d.rounded_rectangle([14, 14, 29, 22], radius=4, fill=o)   # blanket
+    return im
+
+
+def sleep_row(add, row_template: W.Node) -> W.Node:
+    """[bed] Hh MMm from the watch's sleep values (0x42 hours, 0x43 minutes, as Nothing's Multifunction face)."""
+    import copy
+    box = copy.deepcopy(next(c for c in row_template.children if c.tag == 0x48))
+    box.value = struct.pack("<hh", *SLEEP_BOX) + box.value[4:]
+    digits = next(c for c in row_template.children if c.tag == 0x60)
+
+    def number(vid, fmt):
+        n = copy.deepcopy(digits)
+        st = n.children[0]
+        meta = bytearray(st.value[4:18]); meta[9] = vid; meta[10] = 0; meta[11:14] = bytes(3)
+        st.value = st.value[:4] + bytes(meta) + st.value[18:]
+        n.children = [st, W.Node(0x40, bytes([fmt]))]
+        return n
+
+    dim = THEME["dim"]
+    unit = lambda t, w: image_widget(8, 0, bytes(14), [add(M.label(THEME, t, w, 34, dim))])
+    kids = [box, image_widget(0, 0, bytes(14), [add(bed_icon())]),
+            image_widget(0, 0, bytes(14), [add(Image.new("RGBA", (6, 34), (0, 0, 0, 0)))]),
+            number(0x42, 0x02), unit("H", 22), image_widget(0, 0, bytes(14), [add(Image.new("RGBA", (6, 34), (0, 0, 0, 0)))]),
+            number(0x43, 0x82), unit("M", 26)]
+    g = W.Node(0x68, b"", children=kids)
+    relink(g)
+    return g
 
 
 def jpeg(img: Image.Image) -> bytes:
@@ -573,6 +613,8 @@ def build(template: bytes):
                        image_widget(box[0], box[1], meta_s, ticks, cond(*SUN_UP)),
                        image_widget(box[0], box[1], meta_s, night_ticks, cond(*SUN_DOWN))]
             rest = [date, wday, time_, temp] + row_dist + row_steps   # third row (heart rate) dropped
+            if os.environ.get("SLEEP"):
+                rest.append(sleep_row(add, kids[9]))
             tick = None
         main.children = kids[:2] + anims + sky + ([tick] if tick else []) + rest + hands
     else:
