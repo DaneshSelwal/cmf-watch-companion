@@ -133,7 +133,11 @@ fun WatchTab(
     onPickKeyFile: () -> Unit,
     onOpenSetup: () -> Unit,
 ) {
-    var page by remember { mutableStateOf(Page.HOME) }
+    var page by remember {
+        // Opened from a Flutter tile: start on that screen (name of a Page, e.g. "FACES").
+        val wanted = io.github.daneshselwal.cmfcompanion.MainActivity.startPage.also { io.github.daneshselwal.cmfcompanion.MainActivity.startPage = null }
+        mutableStateOf(Page.entries.firstOrNull { it.name == wanted } ?: Page.HOME)
+    }
     BackHandler(enabled = page != Page.HOME) { page = parentOf(page) }
     val settingsVersion = vm.settingsVersion // read so the screen redraws when settings change
 

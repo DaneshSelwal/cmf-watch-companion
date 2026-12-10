@@ -2,8 +2,8 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
-    paths: ["android/**", ".github/workflows/android.yml"]
+    branches: [main, flutter-ui]
+    paths: ["android/**", "flutter_ui/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 permissions:
@@ -22,6 +22,15 @@ jobs:
           distribution: zulu
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Flutter screens (only when the flutter_ui module is present)
+        if: hashFiles('flutter_ui/pubspec.yaml') != ''
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare the Flutter module
+        if: hashFiles('flutter_ui/pubspec.yaml') != ''
+        working-directory: flutter_ui
+        run: flutter pub get
       - name: Show Android SDK
         run: echo "ANDROID_HOME=$ANDROID_HOME"; ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
       - name: Restore signing key
@@ -48,7 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest-debug --yes --cleanup-tag || true
-          gh release create latest-debug cmf-companion-debug.apk \
-            --prerelease --title "Latest debug build" \
+          # The Flutter branch publishes to its own release, so the main app's build stays untouched.
+          TAG=latest-debug; TITLE="Latest debug build"
+          if [ "$GITHUB_REF_NAME" = "flutter-ui" ]; then TAG=flutter-debug; TITLE="Flutter UI debug build"; fi
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" cmf-companion-debug.apk \
+            --prerelease --title "$TITLE" --target "$GITHUB_SHA" \
             --notes "Automatic debug build of ${GITHUB_SHA::7}. Wellness tool, not a medical device. Close Nothing X before syncing."

@@ -46,9 +46,17 @@ import io.github.daneshselwal.cmfcompanion.ui.WatchViewModel
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Set by the Flutter screens (FlutterHost) to open a Kotlin screen; "health" opens the Health tab. */
+        const val EXTRA_PAGE = "page"
+        /** Screen to open first, taken from EXTRA_PAGE (read once by the screens). */
+        @Volatile var startPage: String? = null
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleLink(intent)
+        intent.getStringExtra(EXTRA_PAGE)?.let { startPage = it; recreate() }
     }
 
     /** cmfcompanion://link?server=…&token=… from the Claude connector's link page. */
@@ -64,6 +72,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         WatchSync.schedule(applicationContext)
         handleLink(intent)
+        if (savedInstanceState == null) startPage = intent?.getStringExtra(EXTRA_PAGE)
         setContent {
             val vm: WatchViewModel = viewModel()
             AppTheme(vm.theme) {
@@ -87,7 +96,7 @@ private val TABS = listOf("My devices", "Health")
 @Composable
 fun App(vm: WatchViewModel = viewModel()) {
     val ctx = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(if (MainActivity.startPage == "HEALTH_TAB") 1 else 0) }
     var detail by rememberSaveable { mutableStateOf<String?>(null) }   // Health tab sub-page
     var workout by remember { mutableStateOf<WorkoutInfo?>(null) }
     var showSetup by rememberSaveable { mutableStateOf(false) }
