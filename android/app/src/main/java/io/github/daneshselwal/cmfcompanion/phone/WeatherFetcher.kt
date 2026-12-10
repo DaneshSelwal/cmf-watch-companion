@@ -65,6 +65,8 @@ object WeatherFetcher {
     private fun remember(context: Context, loc: Location) =
         prefs(context).edit().putFloat("lat", loc.latitude.toFloat()).putFloat("lon", loc.longitude.toFloat()).apply()
 
+    fun hasRememberedPlace(context: Context) = prefs(context).contains("lat")
+
     private fun remembered(context: Context): Location? {
         val p = prefs(context)
         if (!p.contains("lat")) return null

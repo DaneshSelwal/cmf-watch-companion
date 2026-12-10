@@ -219,7 +219,8 @@ object WatchLink {
         val s = WatchSettings(app)
         if (!s.weatherEnabled) return
         val now = System.currentTimeMillis() / 1000
-        if (!force && now - s.lastWeatherSent < 3600) return
+        // until a place is saved (needs one fetch while the app is open), don't wait the hour
+        if (!force && now - s.lastWeatherSent < 3600 && io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher.hasRememberedPlace(app)) return
         s.lastWeatherSent = now   // claim the slot so parallel triggers don't double up
         scope.launch {
             try {
