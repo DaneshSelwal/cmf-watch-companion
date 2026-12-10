@@ -192,6 +192,10 @@ object WatchLink {
             c.send(Cmd.UNIT_TEMPERATURE, Features.unitTemperature(s.celsius))
             c.send(Cmd.TIME_FORMAT, Features.timeFormat(s.time24h))
             c.send(Cmd.WAKE_ON_WRIST_RAISE, Features.wakeOnLift(s.liftToWake))
+            if (s.profileSet) {
+                c.send(Cmd.USER_PROFILE, Features.profile(s.heightCm, s.weightKg, s.age, s.male))
+                AppLog.add("profile sent: ${s.heightCm} cm, ${s.weightKg} kg, age ${s.age}, ${if (s.male) "male" else "female"}")
+            }
             c.send(Cmd.STANDING_REMINDER_SET, Features.reminder(s.standOn, s.standMinutes, s.quietStart, s.quietEnd))
             c.send(Cmd.WATER_REMINDER_SET, Features.reminder(s.waterOn, s.waterMinutes, s.quietStart, s.quietEnd))
             c.send(Cmd.HEART_MONITORING_ALERTS, Features.heartAlerts(s.hrLow, s.hrHigh, s.spo2Low))

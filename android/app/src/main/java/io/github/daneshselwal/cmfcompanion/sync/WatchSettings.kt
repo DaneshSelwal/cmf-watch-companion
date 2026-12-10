@@ -48,6 +48,13 @@ class WatchSettings(context: Context) {
     var metric: Boolean get() = bool("metric", true); set(v) = put("metric", v)
     var celsius: Boolean get() = bool("celsius", true); set(v) = put("celsius", v)
     var time24h: Boolean get() = bool("time24h", DateFormat.is24HourFormat(app)); set(v) = put("time24h", v)
+    // Your profile (for calories and distance); sent only once you've saved it
+    var profileSet: Boolean get() = bool("profileSet", false); set(v) = put("profileSet", v)
+    var heightCm: Int get() = int("heightCm", 170); set(v) = put("heightCm", v.coerceIn(120, 254))
+    var weightKg: Int get() = int("weightKg", 70); set(v) = put("weightKg", v.coerceIn(30, 254))
+    var birthYear: Int get() = int("birthYear", 2000); set(v) = put("birthYear", v.coerceIn(1920, 2020))
+    var male: Boolean get() = bool("male", true); set(v) = put("male", v)
+    val age: Int get() = java.time.Year.now().value - birthYear
     var liftToWake: Boolean get() = bool("liftToWake", true); set(v) = put("liftToWake", v)
     var standOn: Boolean get() = bool("standOn", false); set(v) = put("standOn", v)
     var standMinutes: Int get() = int("standMinutes", 60); set(v) = put("standMinutes", v.coerceIn(30, 180))

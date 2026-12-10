@@ -79,6 +79,7 @@ private enum class Page(val title: String, val sub: String, val glyph: String) {
     TODO("To-do", "Tasks with reminders on the watch", "✓"),
     WEATHER("Weather", "Forecast on the watch", "☁"),
     // App
+    PROFILE("Health information", "Height, weight, age: for calories and distance", "♙"),
     CLAUDE("Claude", "Let Claude read your health data", "✳"),
     APPEARANCE("Appearance", "Light, dark or follow the phone", "◑"),
     ADVANCED("About", "Firmware, key, log, forget watch", "ⓘ"),
@@ -99,7 +100,7 @@ private val DEVICE_SETTINGS_PAGES = listOf(
     Page.CONTACTS, Page.QUICK_REPLIES, Page.SLEEP, Page.WORLD_CLOCK, Page.MUSIC,
     Page.DISPLAY, Page.WEATHER, Page.FACES, Page.ALARMS, Page.TODO, Page.WOMEN, Page.CALLS, Page.CAMERA,
 )
-private val MY_PAGE_PAGES = listOf(Page.CLAUDE, Page.APPEARANCE)
+private val MY_PAGE_PAGES = listOf(Page.PROFILE, Page.CLAUDE, Page.APPEARANCE)
 
 private val GROUPS: List<Pair<String, List<Page>>> = listOf(
     "On your wrist" to listOf(Page.FACES, Page.CARDS, Page.WORLD_CLOCK, Page.WORKOUTS, Page.DISPLAY),
@@ -189,6 +190,7 @@ fun WatchTab(
                 Page.CONTACTS -> ContactsPage(vm)
                 Page.MUSIC -> MusicPage(vm)
                 Page.CLAUDE -> ClaudePage(vm)
+                Page.PROFILE -> ProfilePage(vm)
                 Page.ADVANCED -> AdvancedPage(vm, onCheck, onPickKeyFile)
                 Page.CARDS -> CardsPage(vm)
                 Page.WORLD_CLOCK -> WorldClockPage(vm)
@@ -368,6 +370,29 @@ private fun MutedAppsPanel(vm: WatchViewModel) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProfilePage(vm: WatchViewModel) {
+    val s = vm.settings
+    Panel {
+        SectionTitle("Health information")
+        Text(
+            "The watch uses these for calories and distance. They stay on this phone and the watch, nowhere else.",
+            color = Palette.Dim, fontSize = 13.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Male", s.male) { vm.change { male = true; profileSet = true } }
+            Chip("Female", !s.male) { vm.change { male = false; profileSet = true } }
+        }
+        Stepper("Height", s.heightCm, "cm", 120, 230, 1) { v -> vm.change { heightCm = v; profileSet = true } }
+        Stepper("Weight", s.weightKg, "kg", 30, 200, 1) { v -> vm.change { weightKg = v; profileSet = true } }
+        Stepper("Year of birth", s.birthYear, "", 1930, 2015, 1) { v -> vm.change { birthYear = v; profileSet = true } }
+        Text(
+            if (s.profileSet) "Sent to the watch: age ${s.age}." else "Not sent yet: change any value to send it.",
+            color = Palette.Dim, fontSize = 12.sp,
+        )
     }
 }
 

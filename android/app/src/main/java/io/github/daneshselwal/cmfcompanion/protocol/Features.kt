@@ -130,6 +130,15 @@ object Features {
     fun unitTemperature(celsius: Boolean) = byteArrayOf(0x01, if (celsius) 0 else 1)
     fun timeFormat(is24h: Boolean) = byteArrayOf(if (is24h) 0 else 1)
     fun wakeOnLift(on: Boolean) = byteArrayOf(if (on) 1 else 0)
+
+    /**
+     * USER_PROFILE (group 0x95): height cm, weight kg, age years, 1 = male / 0 = female. The firmware uses
+     * it for calories and distance; it replaces out-of-range values with 175 cm / 75 kg / age 20.
+     */
+    fun profile(heightCm: Int, weightKg: Int, age: Int, male: Boolean) = byteArrayOf(
+        heightCm.coerceIn(120, 254).toByte(), weightKg.coerceIn(30, 254).toByte(),
+        age.coerceIn(5, 120).toByte(), if (male) 1 else 0,
+    )
     fun callReminders(on: Boolean) = byteArrayOf(0x01, if (on) 1 else 0)
 
     /** STANDING_REMINDER_SET / WATER_REMINDER_SET: on, minutes u16, quiet start/end (seconds of day). */

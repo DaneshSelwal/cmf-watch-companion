@@ -83,6 +83,8 @@ enum class Cmd(val cmd1: Int, val cmd2: Int) {
     UNIT_LENGTH(0xffff, 0x9067),
     UNIT_TEMPERATURE(0xffff, 0x9068),
     WAKE_ON_WRIST_RAISE(0x0062, 0x0001),
+    /** Height cm, weight kg, age, male flag (firmware 1.0.0.73 handler at 0x100d225c). */
+    USER_PROFILE(0x0095, 0x0001),
     WATCHFACE(0x009f, 0x0001),
     WATER_REMINDER_GET(0x0061, 0x0002),
     WATER_REMINDER_SET(0x0061, 0x0001),
