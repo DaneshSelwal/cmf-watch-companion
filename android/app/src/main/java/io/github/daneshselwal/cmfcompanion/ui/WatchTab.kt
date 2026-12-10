@@ -150,7 +150,6 @@ fun WatchTab(
             }
             if (vm.paired) TileGrid(NX_TILES) { (title, p), mod ->
                 when {
-                    // Where Nothing X has "ChatGPT voice": open the Claude app on the phone
                     // Nothing X's "ChatGPT voice": the same watch button, but it opens Claude voice on the phone
                     p == null -> {
                         val extras by io.github.daneshselwal.cmfcompanion.sync.ExtrasSync.state.collectAsState()
