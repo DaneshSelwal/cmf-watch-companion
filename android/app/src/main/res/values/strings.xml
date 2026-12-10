@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">CMF Companion</string>
+    <string name="claude_voice_tapper">When you press the mic on your watch, CMF Companion opens Claude and taps its Voice Mode button for you. It only looks at the Claude app, only for a few seconds after a watch press, and reads nothing else.</string>
 </resources>

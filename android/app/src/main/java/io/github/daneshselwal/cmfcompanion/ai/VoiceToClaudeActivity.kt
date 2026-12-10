@@ -15,7 +15,10 @@ class VoiceToClaudeActivity : Activity() {
         super.onCreate(savedInstanceState)
         val i = ClaudeVoice.intent(this)
         AppLog.add("watch voice assistant: opening Claude (${i?.action ?: "not installed"})")
-        if (i != null) runCatching { startActivity(i) }
+        if (i != null) {
+            ClaudeVoice.tapUntil = System.currentTimeMillis() + 8000   // let the helper press Voice Mode
+            runCatching { startActivity(i) }
+        }
         finish()
     }
 }

@@ -119,5 +119,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Taps Claude's "Voice Mode" right after the watch's mic opens Claude (user switches it on) -->
+        <service
+            android:name=".ai.ClaudeVoiceTapper"
+            android:exported="false"
+            android:label="Claude voice from the watch"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/claude_voice_tapper" />
+        </service>
     </application>
 </manifest>

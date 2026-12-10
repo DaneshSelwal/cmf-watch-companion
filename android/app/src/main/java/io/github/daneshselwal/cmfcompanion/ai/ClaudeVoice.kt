@@ -28,6 +28,9 @@ object ClaudeVoice {
     private var receiver: BroadcastReceiver? = null
     private var lastLaunch = 0L
 
+    /** Until this time ClaudeVoiceTapper may press Claude's "Voice Mode" button (set by a watch press). */
+    @Volatile var tapUntil = 0L
+
     fun listen(ctx: Context) {
         if (receiver != null) return
         val app = ctx.applicationContext
