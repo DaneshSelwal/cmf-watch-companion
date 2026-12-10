@@ -375,6 +375,7 @@ private fun MutedAppsPanel(vm: WatchViewModel) {
 
 @Composable
 private fun ProfilePage(vm: WatchViewModel) {
+    vm.settingsVersion // redraw (and step from the new value) after every change
     val s = vm.settings
     Panel {
         SectionTitle("Health information")
