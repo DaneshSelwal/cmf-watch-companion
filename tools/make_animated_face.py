@@ -610,6 +610,107 @@ def anim_widget(x: int, y: int, w: int, h: int, res_idx: list[int], frame_ms: in
     return W.Node(0x82, b"".join(tlv(c.tag, c.value) for c in kids), children=kids)
 
 
+# ---------------------------------------------------------------- Claude Lite (fits the watch's memory)
+# Claude Sun 6-8 restarted the watch (11 Dec). They were far outside Nothing's own faces: ~530 pictures,
+# two full-screen see-through backgrounds (~650 KB each to draw), 150+ full-width sky strips, and Sun 8
+# changed a second large picture every second. Lite keeps to what Nothing's faces do:
+#   * backgrounds are plain RGB565 (format 4), like every Nothing face: night = the template's own
+#     background picture (res 1), day = one more on top, shown while the sun is up;
+#   * one weather picture (110x110, 27 of them picked by the weather value, as Multifunction does)
+#     instead of sun/moon strips and weather layers;
+#   * Claude's corner: 8 small opaque frames each for day and night, picked by second % 8;
+#   * no sleep row, no unused pictures.
+
+LITE_WX_XY, LITE_WX = (178, 26), 110
+
+
+def lite_weather_icon(code: int) -> Image.Image:
+    """Colour weather picture for CMF code, drawn at 4x. Night codes (22, 23, 24) get the moon."""
+    n = LITE_WX * 4
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    kind = weather_kind(code)
+    night = code in (22, 23, 24)
+    sun_c, glow = (248, 168, 56, 255), (255, 214, 140, 90)
+    cloud_l, cloud_d, cloud_s = (226, 228, 238, 255), (160, 166, 188, 255), (118, 122, 146, 255)
+    rain, white, outline = (100, 146, 226, 255), (255, 255, 255, 255), (92, 118, 170, 255)
+    def sun(cx, cy, r):
+        d.ellipse([cx - r - 28, cy - r - 28, cx + r + 28, cy + r + 28], fill=glow)
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=sun_c)
+    def moon(cx, cy, r):
+        d.ellipse([cx - r - 20, cy - r - 20, cx + r + 20, cy + r + 20], fill=(200, 200, 230, 60))
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(232, 228, 246, 255))
+        d.ellipse([cx - r + r * 0.65, cy - r - r * 0.3, cx + r + r * 0.65, cy + r - r * 0.3], fill=(0, 0, 0, 0))
+    def cloud(x, y, sc, col):
+        M._cloud(d, x, y, sc, fill=col)
+    if kind == "clear":
+        moon(220, 220, 120) if night else sun(220, 220, 110)
+        if code in (19, 20):                       # hot: a second ring of glow
+            d.ellipse([60, 60, 380, 380], outline=(255, 190, 90, 160), width=10)
+    elif kind == "partly":
+        moon(150, 140, 86) if night else sun(160, 140, 84)
+        cloud(110, 150, 2.3, cloud_l)
+    elif kind == "wind":
+        sun(150, 130, 70) if not night else moon(150, 130, 70)
+        for y, x0, ln in ((250, 60, 260), (310, 100, 300), (370, 40, 220)):
+            d.line([(x0, y), (x0 + ln, y)], fill=cloud_l, width=18)
+            d.arc([x0 + ln - 40, y - 60, x0 + ln + 40, y + 10], 200, 90, fill=cloud_l, width=18)
+    elif kind == "fog":
+        if night:
+            moon(150, 120, 70)
+        for k, y in enumerate((170, 230, 290, 350)):
+            d.rounded_rectangle([40 + (k % 2) * 40, y, 400 - (k % 3) * 30, y + 30], radius=15, fill=(210, 212, 226, 230))
+    elif kind in ("snow", "sleet", "rain", "storm", "overcast"):
+        col = {"snow": cloud_l, "sleet": cloud_d, "rain": cloud_d, "storm": cloud_s, "overcast": cloud_d}[kind]
+        if kind == "overcast":
+            cloud(170, 50, 1.8, cloud_l)
+        cloud(50, 70, 2.6, col)
+        if kind in ("rain", "storm", "sleet"):
+            for k, x in enumerate((120, 200, 280, 360)):
+                if kind == "sleet" and k % 2:
+                    continue
+                d.line([(x, 330), (x - 26, 420)], fill=rain, width=18)
+        if kind in ("snow", "sleet"):
+            for k, (x, y) in enumerate(((120, 360), (220, 390), (320, 360)) if kind == "snow" else ((200, 380), (360, 380))):
+                _flake(d, x, y, 34, outline, w=18)
+                _flake(d, x, y, 30, white, w=10)
+        if kind == "storm":
+            d.polygon([(250, 270), (190, 370), (236, 370), (206, 440), (300, 340), (252, 340), (284, 270)], fill=(252, 206, 84, 255))
+    else:
+        cloud(50, 70, 2.6, cloud_d)
+    return im.resize((LITE_WX, LITE_WX), Image.LANCZOS)
+
+
+def lite_layers(wf, kids, add, box) -> list:
+    """Layer list for Claude Lite (see the note above)."""
+    R = wf.resources
+    night_bg = night_frame(0).convert("RGB")
+    wf.set_image(1, night_bg, 4)                                    # template background = night scene
+    day_bg = add(day_frame(0).convert("RGB"), cf=4)
+    layers = [kids[2], image_widget(0, 0, bytes(14), [day_bg], cond(*SUN_UP))]
+    icons = [add(lite_weather_icon(c)) for c in range(27)]
+    layers.append(image_widget(*LITE_WX_XY, bytes(9) + bytes([0x30, 0]) + bytes(3), icons))
+    meta_s = bytes(9) + bytes([0x0F, 0]) + (60).to_bytes(3, "little")
+    day_f = [add(day_frame(f).convert("RGB").crop(box), cf=4) for f in range(TYPING_FRAMES)]
+    night_f = [add(night_frame(f * SLEEP_FRAMES // 8).convert("RGB").crop(box), cf=4) for f in range(8)]
+    layers.append(image_widget(box[0], box[1], meta_s, [day_f[sec % len(day_f)] for sec in range(60)], cond(*SUN_UP)))
+    layers.append(image_widget(box[0], box[1], meta_s, [night_f[sec % len(night_f)] for sec in range(60)], cond(*SUN_DOWN)))
+    date, wday, time_, temp = kids[3], kids[4], kids[5], kids[6]
+    time_.children = time_.children[:-2]                             # HH:MM, no seconds
+    set_box(time_, *TIME_BOX)
+    set_box(date, *DATE_XY)
+    wday.children[0].value = struct.pack("<hh", *WDAY_XY) + wday.children[0].value[4:]
+    set_box(temp, *TEMP_BOX)
+    row_dist, row_steps = kids[7:14] + [kids[28]], kids[14:21] + [kids[29]]
+    for rows, xy in ((row_dist, DIST_BOX), (row_steps, STEPS_BOX)):
+        for g in rows:
+            if g.tag == 0x68:
+                set_box(g, *xy)
+            else:
+                g.children[0].value = struct.pack("<hh", *xy) + g.children[0].value[4:]
+    return kids[:2] + layers + [date, wday, time_, temp] + row_dist + row_steps
+
+
 def build(template: bytes):
     wf = W.parse(template)
     M.paint_face(wf, THEME)                           # res 1 = night background (shared with always-on)
@@ -623,16 +724,17 @@ def build(template: bytes):
         R.append(W.Resource(JPEG_CF, img.width, img.height, jpeg(img)))
         return len(R) - 1
 
-    typing = [add_jpeg(day_frame(f)) for f in range(TYPING_FRAMES)]
-    sleeping = [add_jpeg(night_frame(f)) for f in range(SLEEP_FRAMES)]
+    LITE = bool(os.environ.get("LITE"))
+    typing = [] if LITE else [add_jpeg(day_frame(f)) for f in range(TYPING_FRAMES)]
+    sleeping = [] if LITE else [add_jpeg(night_frame(f)) for f in range(SLEEP_FRAMES)]
 
     main = wf.tree[0]
     kids = list(main.children)
     # kids[2] is the template's background (res 1 = night sky): it stays as the base layer, so the
     # face is never blank before the watch knows sunrise/sunset. The two full-screen animations sit
     # right above it, under the time and data, as in Prismatic Time.
-    anims = [anim_widget(0, 0, S, S, typing, TYPING_MS, cond(DAY_WHEN)),
-             anim_widget(0, 0, S, S, sleeping, SLEEP_MS, cond(NIGHT_WHEN))]
+    anims = [] if LITE else [anim_widget(0, 0, S, S, typing, TYPING_MS, cond(DAY_WHEN)),
+                             anim_widget(0, 0, S, S, sleeping, SLEEP_MS, cond(NIGHT_WHEN))]
     hands = []
     for vid, length, tail, width, col, tip in HANDS:
         img = hand_image(length, tail, width, col, tip)
@@ -640,8 +742,8 @@ def build(template: bytes):
     # The watch turns hands but has never played our 0x82 frames, so the bot's corner is also an
     # image widget driven by the seconds value (like the weekday picture): 60 crops, one per second.
     box = (50, 200, 240, 392)
-    ticks = [add(day_frame(sec % TYPING_FRAMES).crop(box)) for sec in range(60)]
-    tick = image_widget(box[0], box[1], bytes(9) + bytes([0x0F, 0]) + (60).to_bytes(3, "little"), ticks)
+    ticks = [] if LITE else [add(day_frame(sec % TYPING_FRAMES).crop(box)) for sec in range(60)]
+    tick = None if LITE else image_widget(box[0], box[1], bytes(9) + bytes([0x0F, 0]) + (60).to_bytes(3, "little"), ticks)
     if os.environ.get("HOLD"):
         # Bot holds a small clock; its hands are the same rotating widgets as the big ones.
         held = add_jpeg(hold_frame())
@@ -651,6 +753,8 @@ def build(template: bytes):
             hands.append(hand_widget(add(img), vid, img, tail, CLOCK_C))
         anims = [anim_widget(0, 1, S, S - 2, [held], TYPING_MS)]
         main.children = kids[:2] + anims + kids[3:] + hands
+    elif LITE:
+        main.children = lite_layers(wf, kids, add, box)
     elif os.environ.get("BARE"):
         # Test layout copied from Prismatic Time: the animation is the first layer, no condition,
         # no background picture under it, placed at y=1 with h=464 exactly as Nothing does.
