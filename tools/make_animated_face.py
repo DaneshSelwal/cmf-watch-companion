@@ -400,65 +400,106 @@ def _flake(d, x, y, r, fill, w=4):
     d.ellipse([x - w, y - w, x + w, y + w], fill=fill)
 
 
-def _cloud_bank(d, col, n=len(CLOUD_SPOTS), top=0):
-    for x, y, sc in CLOUD_SPOTS[:n]:
-        M._cloud(d, x, y + top, sc * 1.6, fill=col)
+def _cloud_bank(d, col, n=len(CLOUD_SPOTS), top=0, dx=0):
+    for i, (x, y, sc) in enumerate(CLOUD_SPOTS[:n]):
+        M._cloud(d, x + (dx if i % 2 == 0 else -dx * 0.6), y + top, sc * 1.6, fill=col)
+
+
+WX_FRAMES = 4                    # weather pictures per kind; the watch steps through them by the seconds value
+
+
+def weather_kind(code: int) -> str:
+    for kind, codes in (("clear", WX_CLEAR), ("partly", WX_PARTLY), ("wind", WX_WIND), ("fog", WX_FOG),
+                        ("snow", WX_SNOW), ("sleet", WX_SLEET), ("rain", WX_RAIN), ("storm", WX_STORM)):
+        if code in codes:
+            return kind
+    return "overcast"                # overcast, and any code we don't know: grey sky, no sun
+
+
+def weather_layer(kind: str, f: int = 0) -> Image.Image:
+    """Weather picture f (0..WX_FRAMES-1) for one kind. Clouds drift a little to and fro, rain and snow fall
+    and loop, fog slides, lightning flashes once per cycle. Drawn at 2x on the sky strip."""
+    im, d = sky_canvas()
+    ph = f / WX_FRAMES
+    sway = math.sin(2 * math.pi * ph)                          # -1..1, back where it started after a cycle
+    light, mid, dark, storm = (214, 216, 228, 240), (168, 174, 194, 245), (128, 134, 156, 250), (98, 100, 122, 252)
+    rain = (110, 150, 220, 240)
+    def drops(n, step, y0, band, ln):
+        for k in range(n):
+            x = 30 + k * step
+            y = y0 + ((k * 23 + ph * band) % band)
+            d.line([(x, y), (x - 10, y + ln)], fill=rain, width=5)
+    def flakes(n, step, y0, band, r_big, r_small, every=1, start=0):
+        for k in range(start, n, every):
+            x = 50 + k * step + 6 * math.sin(2 * math.pi * (ph + k / 5))
+            y = y0 + ((k * 31 + ph * band) % band)
+            r = r_big if k % 2 else r_small
+            # dark outline under a white flake: readable on the light day sky and the dark night sky
+            _flake(d, x, y, r + 2, (92, 118, 170, 255), w=9)
+            _flake(d, x, y, r, (255, 255, 255, 255))
+    if kind == "clear":
+        pass
+    elif kind == "partly":
+        _cloud_bank(d, light, 3, dx=14 * sway)
+    elif kind == "wind":
+        _cloud_bank(d, light, 2, dx=22 * sway)
+        for i, (y, x0, ln) in enumerate(((120, 120, 360), (170, 300, 420), (215, 80, 300))):
+            x0 += int(30 * math.sin(2 * math.pi * (ph + i / 3)))
+            d.line([(x0, y), (x0 + ln, y)], fill=(236, 238, 246, 220), width=7)
+            d.arc([x0 + ln - 30, y - 44, x0 + ln + 30, y + 4], 180, 90, fill=(236, 238, 246, 220), width=7)
+    elif kind == "fog":
+        for k, y in enumerate(range(40, 260, 34)):
+            off = 22 * math.sin(2 * math.pi * (ph + k / 4))
+            x0 = 30 + (k % 2) * 60 + off
+            d.rounded_rectangle([x0, y, SKY_W * 2 - 30 - (k % 3) * 50 + off, y + 16], radius=8, fill=(208, 210, 222, 190))
+    elif kind == "snow":
+        _cloud_bank(d, light, top=-20, dx=8 * sway)
+        flakes(11, 70, 172, 88, 15, 11)
+    elif kind == "sleet":
+        _cloud_bank(d, mid, top=-20, dx=8 * sway)
+        drops(14, 54, 180, 70, 36)
+        flakes(14, 54, 176, 84, 12, 10, every=2, start=1)
+    elif kind == "rain":
+        _cloud_bank(d, dark, top=-20, dx=8 * sway)
+        drops(22, 36, 176, 76, 38)
+    elif kind == "storm":
+        _cloud_bank(d, storm, top=-20, dx=8 * sway)
+        drops(22, 36, 180, 72, 34)
+        if f == 0:                                             # lightning: one flash per cycle
+            for ox in (250, 560):
+                d.polygon([(ox, 150), (ox - 34, 210), (ox - 8, 210), (ox - 24, 262), (ox + 24, 196), (ox - 2, 196), (ox + 16, 150)],
+                          fill=(252, 206, 84, 255))
+    else:
+        _cloud_bank(d, mid, dx=10 * sway)
+    return im.resize((SKY_W, SKY_H), Image.LANCZOS)
 
 
 def clouds_for(code: int) -> Image.Image:
-    """Weather layer for CMF code (value 0x30), drawn over the sky. Sun and moon are hidden by their own
+    """Still weather picture for CMF code (value 0x30), used by previews. Sun and moon are hidden by their own
     conditions for every code outside SUN_CODES, so a snowy day never shows the sun (10 Dec bug:
     snow, code 11, was in the 'clear' list and the snow drawing used codes the phone never sends)."""
-    im, d = sky_canvas()
-    light, mid, dark, storm = (214, 216, 228, 240), (168, 174, 194, 245), (128, 134, 156, 250), (98, 100, 122, 252)
-    rain = (110, 150, 220, 240)
-    if code in WX_CLEAR:
-        pass
-    elif code in WX_PARTLY:
-        _cloud_bank(d, light, 3)
-    elif code in WX_WIND:
-        _cloud_bank(d, light, 2)
-        for y, x0, ln in ((120, 120, 360), (170, 300, 420), (215, 80, 300)):
-            d.line([(x0, y), (x0 + ln, y)], fill=(236, 238, 246, 220), width=7)
-            d.arc([x0 + ln - 30, y - 44, x0 + ln + 30, y + 4], 180, 90, fill=(236, 238, 246, 220), width=7)
-    elif code in WX_FOG:
-        for k, y in enumerate(range(40, 260, 34)):
-            x0 = 30 + (k % 2) * 60
-            d.rounded_rectangle([x0, y, SKY_W * 2 - 30 - (k % 3) * 50, y + 16], radius=8, fill=(208, 210, 222, 190))
-    elif code in WX_SNOW:
-        _cloud_bank(d, light, top=-20)
-        for k in range(11):
-            x = 50 + k * 70
-            # dark outline under a white flake: readable on the light day sky and the dark night sky
-            _flake(d, x, 200 + (k % 3) * 22, 17 if k % 2 else 13, (92, 118, 170, 255), w=9)
-            _flake(d, x, 200 + (k % 3) * 22, 15 if k % 2 else 11, (255, 255, 255, 255))
-    elif code in WX_SLEET:
-        _cloud_bank(d, mid, top=-20)
-        for k in range(14):
-            x = 46 + k * 54
-            if k % 2:
-                _flake(d, x, 214 + (k % 4) * 8, 12, (92, 118, 170, 255), w=9)
-                _flake(d, x, 214 + (k % 4) * 8, 10, (255, 255, 255, 255))
-            else:
-                d.line([(x, 188 + (k % 3) * 10), (x - 9, 228 + (k % 3) * 10)], fill=rain, width=5)
-    elif code in WX_RAIN:
-        _cloud_bank(d, dark, top=-20)
-        for k in range(22):
-            x = 30 + k * 36
-            y = 186 + (k % 3) * 18
-            d.line([(x, y), (x - 10, y + 38)], fill=rain, width=5)
-    elif code in WX_STORM:
-        _cloud_bank(d, storm, top=-20)
-        for k in range(22):
-            x = 30 + k * 36
-            y = 190 + (k % 3) * 16
-            d.line([(x, y), (x - 10, y + 34)], fill=rain, width=5)
-        for ox in (250, 560):
-            d.polygon([(ox, 150), (ox - 34, 210), (ox - 8, 210), (ox - 24, 262), (ox + 24, 196), (ox - 2, 196), (ox + 16, 150)],
-                      fill=(252, 206, 84, 255))
-    else:                                   # overcast, and any code we don't know: grey sky, no sun
-        _cloud_bank(d, mid)
-    return im.resize((SKY_W, SKY_H), Image.LANCZOS)
+    return weather_layer(weather_kind(code), 0)
+
+
+def weather_widgets(add) -> list:
+    """Moving weather: for each known weather code, a picture picked by the seconds value (frame = second % 4),
+    shown only when value 0x30 is that code. Codes we don't know fall back to a still grey sky."""
+    meta_sec = bytes(9) + bytes([0x0F, 0]) + (60).to_bytes(3, "little")
+    frames = {}
+    out = []
+    known = WX_CLEAR + WX_PARTLY + WX_WIND + WX_FOG + WX_SNOW + WX_SLEET + WX_RAIN + WX_STORM + WX_OVERCAST
+    for c in known:
+        kind = weather_kind(c)
+        if kind == "clear":
+            continue
+        if kind not in frames:
+            frames[kind] = [add(weather_layer(kind, f)) for f in range(WX_FRAMES)]
+        out.append(image_widget(SKY_X, SKY_Y, meta_sec, [frames[kind][sec % WX_FRAMES] for sec in range(60)], cond((0x30, EQ, c))))
+    blank = add(weather_layer("clear"))
+    grey = frames.get("overcast", [add(weather_layer("overcast"))])[0]
+    still = [blank if c in known else grey for c in range(27)]
+    out.append(image_widget(SKY_X, SKY_Y, bytes(9) + bytes([0x30, 0]) + bytes(3), still))
+    return out
 
 
 def set_box(group: W.Node, x: int, y: int, w: int | None = None):
@@ -630,8 +671,10 @@ def build(template: bytes):
         rest = kids[3:]
         if os.environ.get("SKY"):
             # sun/moon by hour and clouds by weather instead of the single weather picture
-            sky = [image_widget(SKY_X, SKY_Y, bytes(9) + bytes([0x07, 0]) + bytes(3), [add(sun_by_hour(h)) for h in range(24)]),
-                   image_widget(SKY_X, SKY_Y, bytes(9) + bytes([0x30, 0]) + bytes(3), [add(clouds_for(c)) for c in range(27)])]
+            # (with SUNC these are replaced below, so they're not built: unused pictures still take space on the watch)
+            sky = [] if os.environ.get("SUNC") else [
+                image_widget(SKY_X, SKY_Y, bytes(9) + bytes([0x07, 0]) + bytes(3), [add(sun_by_hour(h)) for h in range(24)]),
+                image_widget(SKY_X, SKY_Y, bytes(9) + bytes([0x30, 0]) + bytes(3), [add(clouds_for(c)) for c in range(27)])]
             date, wday, time_, temp = kids[3], kids[4], kids[5], kids[6]
             time_.children = time_.children[:-2]            # HH:MM, no seconds
             set_box(time_, *TIME_BOX)                       # time and date on the right
@@ -672,7 +715,7 @@ def build(template: bytes):
                 moons = [add(sky_body(q, True)) for q in range(61)]
                 sky = [image_widget(SKY_X, SKY_Y, meta_p(0x82), suns, cond(*SUN_UP, (0x30, EQ, c))) for c in SUN_CODES] + \
                       [image_widget(SKY_X, SKY_Y, meta_p(0x83), moons, cond(*SUN_DOWN, (0x30, EQ, c))) for c in SUN_CODES] + \
-                      [sky[1],
+                      weather_widgets(add) + [
                        image_widget(box[0], box[1], meta_s, ticks, cond(*SUN_UP)),
                        image_widget(box[0], box[1], meta_s, night_ticks, cond(*SUN_DOWN))]
             rest = [date, wday, time_, temp] + row_dist + row_steps   # third row (heart rate) dropped

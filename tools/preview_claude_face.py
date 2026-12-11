@@ -13,7 +13,7 @@ im = (F.night_frame(4) if night else F.day_frame(2)).convert("RGBA")
 import os
 wx = int(os.environ.get("WX", "1"))     # CMF weather code (value 0x30) to preview, e.g. WX=11 for snow
 if wx in F.SUN_CODES: im.alpha_composite(F.sky_body(24 if night else 22, night), (F.SKY_X, F.SKY_Y))
-im.alpha_composite(F.clouds_for(wx), (F.SKY_X, F.SKY_Y))
+im.alpha_composite(F.weather_layer(F.weather_kind(wx), int(os.environ.get("WXF", "0"))), (F.SKY_X, F.SKY_Y))   # WXF = animation frame
 hh, mm = ("23", "40") if night else ("10", "08")
 parts = [20 + int(hh[0]), 20 + int(hh[1]), 30, 20 + int(mm[0]), 20 + int(mm[1])]; gaps = [0, 0, 0, 10, 0]
 bx, by, bw = F.TIME_BOX; tot = sum(R[q].w for q in parts) + 10; x = bx + (bw - tot) // 2
