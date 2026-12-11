@@ -377,30 +377,87 @@ CLOUD_SPOTS = [(20, 40, 0.55), (300, 10, 0.5), (150, 56, 0.6), (420, 64, 0.5), (
                (80, 150, 0.45), (250, 140, 0.5), (470, 150, 0.45), (640, 140, 0.5)]
 
 
-def clouds_for(code: int) -> Image.Image:
-    """Cloud layer for CMF weather code (value 0x30): none when clear, a few when partly cloudy,
-    a sky full of them when overcast, dark ones with rain or snow below when wet."""
-    im, d = sky_canvas()
-    clear, partly = (1, 19, 23, 5, 11, 21), (2, 26, 24, 22)
-    wet, storm, snow = (4, 14, 6, 25), (9, 20), (7, 8, 15, 16, 17, 18)
-    if code in clear:
-        return im.resize((SKY_W, SKY_H))
-    n = 3 if code in partly else len(CLOUD_SPOTS)
-    col = (200, 200, 214, 235) if code in partly + (3,) + snow else (150, 158, 182, 240)
-    if code in storm:
-        col = (118, 120, 142, 245)
+# CMF weather codes (value 0x30), as the phone sends them (Features.wmoToCmf) and as the template's icons draw them.
+WX_CLEAR = (0, 1, 19, 20, 23)          # no data, sunny, hot sun, hot, clear night: sun/moon, no clouds
+WX_PARTLY = (2, 26, 24)                # sun or moon behind a few clouds
+WX_WIND = (21,)                        # sun/moon, a couple of clouds and wind lines
+SUN_CODES = WX_CLEAR + WX_PARTLY + WX_WIND   # every other code hides the sun and moon
+WX_OVERCAST, WX_RAIN, WX_SLEET, WX_SNOW = (3,), (4,), (14,), (5, 11)
+WX_FOG, WX_STORM = (6, 25, 22), (9,)
+
+
+def _flake(d, x, y, r, fill, w=4):
+    """Six-armed snowflake with small side ticks."""
+    for k in range(3):
+        a = math.radians(k * 60 + 90)
+        dx, dy = r * math.cos(a), r * math.sin(a)
+        d.line([(x - dx, y - dy), (x + dx, y + dy)], fill=fill, width=w)
+        for sgn in (1, -1):
+            ex, ey = x + sgn * dx * 0.6, y + sgn * dy * 0.6
+            for t in (-35, 35):
+                b = a + math.radians(t) + (0 if sgn > 0 else math.pi)
+                d.line([(ex, ey), (ex + r * 0.35 * math.cos(b), ey + r * 0.35 * math.sin(b))], fill=fill, width=w - 1)
+    d.ellipse([x - w, y - w, x + w, y + w], fill=fill)
+
+
+def _cloud_bank(d, col, n=len(CLOUD_SPOTS), top=0):
     for x, y, sc in CLOUD_SPOTS[:n]:
-        M._cloud(d, x, y, sc * 1.6, fill=col)
-    if code in wet + storm:
-        for k in range(16):
-            x = 40 + k * 48
-            d.line([(x, 220), (x - 10, 256)], fill=(104, 136, 200, 230), width=5)
-    if code in snow:
-        for k in range(16):
-            x = 40 + k * 48
-            d.ellipse([x - 5, 226 + (k % 2) * 16, x + 5, 236 + (k % 2) * 16], fill=(255, 255, 255, 240))
-    if code in storm:
-        d.polygon([(400, 190), (370, 240), (392, 240), (378, 272), (420, 224), (398, 224), (414, 190)], fill=(250, 200, 80, 255))
+        M._cloud(d, x, y + top, sc * 1.6, fill=col)
+
+
+def clouds_for(code: int) -> Image.Image:
+    """Weather layer for CMF code (value 0x30), drawn over the sky. Sun and moon are hidden by their own
+    conditions for every code outside SUN_CODES, so a snowy day never shows the sun (10 Dec bug:
+    snow, code 11, was in the 'clear' list and the snow drawing used codes the phone never sends)."""
+    im, d = sky_canvas()
+    light, mid, dark, storm = (214, 216, 228, 240), (168, 174, 194, 245), (128, 134, 156, 250), (98, 100, 122, 252)
+    rain = (110, 150, 220, 240)
+    if code in WX_CLEAR:
+        pass
+    elif code in WX_PARTLY:
+        _cloud_bank(d, light, 3)
+    elif code in WX_WIND:
+        _cloud_bank(d, light, 2)
+        for y, x0, ln in ((120, 120, 360), (170, 300, 420), (215, 80, 300)):
+            d.line([(x0, y), (x0 + ln, y)], fill=(236, 238, 246, 220), width=7)
+            d.arc([x0 + ln - 30, y - 44, x0 + ln + 30, y + 4], 180, 90, fill=(236, 238, 246, 220), width=7)
+    elif code in WX_FOG:
+        for k, y in enumerate(range(40, 260, 34)):
+            x0 = 30 + (k % 2) * 60
+            d.rounded_rectangle([x0, y, SKY_W * 2 - 30 - (k % 3) * 50, y + 16], radius=8, fill=(208, 210, 222, 190))
+    elif code in WX_SNOW:
+        _cloud_bank(d, light, top=-20)
+        for k in range(11):
+            x = 50 + k * 70
+            # dark outline under a white flake: readable on the light day sky and the dark night sky
+            _flake(d, x, 200 + (k % 3) * 22, 17 if k % 2 else 13, (92, 118, 170, 255), w=9)
+            _flake(d, x, 200 + (k % 3) * 22, 15 if k % 2 else 11, (255, 255, 255, 255))
+    elif code in WX_SLEET:
+        _cloud_bank(d, mid, top=-20)
+        for k in range(14):
+            x = 46 + k * 54
+            if k % 2:
+                _flake(d, x, 214 + (k % 4) * 8, 12, (92, 118, 170, 255), w=9)
+                _flake(d, x, 214 + (k % 4) * 8, 10, (255, 255, 255, 255))
+            else:
+                d.line([(x, 188 + (k % 3) * 10), (x - 9, 228 + (k % 3) * 10)], fill=rain, width=5)
+    elif code in WX_RAIN:
+        _cloud_bank(d, dark, top=-20)
+        for k in range(22):
+            x = 30 + k * 36
+            y = 186 + (k % 3) * 18
+            d.line([(x, y), (x - 10, y + 38)], fill=rain, width=5)
+    elif code in WX_STORM:
+        _cloud_bank(d, storm, top=-20)
+        for k in range(22):
+            x = 30 + k * 36
+            y = 190 + (k % 3) * 16
+            d.line([(x, y), (x - 10, y + 34)], fill=rain, width=5)
+        for ox in (250, 560):
+            d.polygon([(ox, 150), (ox - 34, 210), (ox - 8, 210), (ox - 24, 262), (ox + 24, 196), (ox - 2, 196), (ox + 16, 150)],
+                      fill=(252, 206, 84, 255))
+    else:                                   # overcast, and any code we don't know: grey sky, no sun
+        _cloud_bank(d, mid)
     return im.resize((SKY_W, SKY_H), Image.LANCZOS)
 
 
@@ -608,9 +665,14 @@ def build(template: bytes):
                 meta_p = lambda v: bytes(9) + bytes([v, 0]) + (60).to_bytes(3, "little")
                 anims = [image_widget(0, 0, bytes(14), [bg_d], cond(*SUN_UP)),
                          image_widget(0, 0, bytes(14), [bg_n], cond(*SUN_DOWN))]
-                sky = [image_widget(SKY_X, SKY_Y, meta_p(0x82), [add(sky_body(q, False)) for q in range(61)], cond(*SUN_UP)),
-                       image_widget(SKY_X, SKY_Y, meta_p(0x83), [add(sky_body(q, True)) for q in range(61)], cond(*SUN_DOWN)),
-                       sky[1],
+                # Sun and moon only in clear / partly cloudy / windy weather: one widget per weather code
+                # (conditions AND their terms), all sharing the same pictures. Nothing's Multifunction face
+                # also uses conditions on the weather value 0x30.
+                suns = [add(sky_body(q, False)) for q in range(61)]
+                moons = [add(sky_body(q, True)) for q in range(61)]
+                sky = [image_widget(SKY_X, SKY_Y, meta_p(0x82), suns, cond(*SUN_UP, (0x30, EQ, c))) for c in SUN_CODES] + \
+                      [image_widget(SKY_X, SKY_Y, meta_p(0x83), moons, cond(*SUN_DOWN, (0x30, EQ, c))) for c in SUN_CODES] + \
+                      [sky[1],
                        image_widget(box[0], box[1], meta_s, ticks, cond(*SUN_UP)),
                        image_widget(box[0], box[1], meta_s, night_ticks, cond(*SUN_DOWN))]
             rest = [date, wday, time_, temp] + row_dist + row_steps   # third row (heart rate) dropped
