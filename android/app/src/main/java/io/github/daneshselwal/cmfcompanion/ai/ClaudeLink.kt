@@ -170,7 +170,8 @@ object ClaudeLink {
 
         val o = JSONObject().put("date", d.toString()).put("timezone", zone.id)
         if (act.isNotEmpty()) {
-            o.put("steps", act.maxOf { it.steps }).put("calories", act.maxOf { it.calories }).put("distance", act.maxOf { it.distance })
+            val t = io.github.daneshselwal.cmfcompanion.data.DayTotals.of(act)   // survives watch restarts
+            o.put("steps", t.steps ?: 0).put("calories", t.calories ?: 0).put("distance", t.distance ?: 0)
         }
         if (hr.isNotEmpty() || resting != null) {
             val b = hr.map { it.bpm }

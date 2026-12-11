@@ -23,6 +23,7 @@ import io.github.daneshselwal.cmfcompanion.records.Spo2Sample
 import io.github.daneshselwal.cmfcompanion.records.StressSample
 import io.github.daneshselwal.cmfcompanion.records.WorkoutSummary
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 // Primary keys are the watch timestamps, so fetching the same data twice never duplicates it.
 
@@ -86,9 +87,9 @@ abstract class HealthDao {
     @Insert abstract suspend fun syncLog(row: SyncLogRow)
 
     // The watch's step / calorie / distance counters are cumulative for the day (Gadgetbridge
-    // converts them with convertCumulativeSteps), so the day total is the largest value.
-    @Query("SELECT MAX(steps) AS steps, MAX(calories) AS calories, MAX(distance) AS distance FROM activity WHERE ts >= :from AND ts < :to")
-    abstract fun daySummary(from: Long, to: Long): Flow<DaySummary>
+    // converts them with convertCumulativeSteps); DayTotals adds up the stretches when a watch restart
+    // sends them back to zero.
+    fun daySummary(from: Long, to: Long): Flow<DaySummary> = activityFlow(from, to).map { DayTotals.of(it) }
 
     @Query("SELECT MIN(bpm) AS minBpm, MAX(bpm) AS maxBpm, AVG(bpm) AS avgBpm, COUNT(*) AS samples FROM heart_rate WHERE ts >= :from AND ts < :to AND bpm > 0")
     abstract fun hrStats(from: Long, to: Long): Flow<HrStats>

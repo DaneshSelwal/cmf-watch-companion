@@ -166,7 +166,7 @@ fun TodayScreen(vm: WatchViewModel, onConnect: () -> Unit, onSync: () -> Unit, o
         Panel {
             SectionTitle("Steps this week")
             val days = (6 downTo 0).map { today.minusDays(it.toLong()) }
-            val byDay = week.groupBy { vm.dateOf(it.ts) }.mapValues { e -> e.value.maxOf { it.steps } }
+            val byDay = week.groupBy { vm.dateOf(it.ts) }.mapValues { e -> io.github.daneshselwal.cmfcompanion.data.DayTotals.of(e.value).steps ?: 0 }
             Bars(days.map { (byDay[it] ?: 0).toFloat() }, days.map { dowFmt.format(it) }, Palette.Steps, goal = vm.stepGoal.toFloat())
         }
         Disclaimer()
