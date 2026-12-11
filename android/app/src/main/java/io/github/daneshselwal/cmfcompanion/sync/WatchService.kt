@@ -71,12 +71,12 @@ class WatchService : Service() {
             try {
                 val now = System.currentTimeMillis() / 1000
                 WatchLink.use { c -> if (now - sync.lastFetch() > 3600) sync.fetch(c) }
-                WatchLink.weatherIfStale()
+                WatchLink.weatherTick()
                 val info = sync.info()
                 update("Connected to ${info.name ?: "watch"}${info.battery?.let { " · battery $it%" } ?: ""}")
                 backoff = 15_000L
-                // Wake up when the link drops, or every 10 minutes for the periodic jobs.
-                withTimeoutOrNull(10 * 60_000L) { WatchLink.connected.first { !it } }
+                // Wake up when the link drops, or every minute: weather goes to the watch each minute.
+                withTimeoutOrNull(60_000L) { WatchLink.connected.first { !it } }
             } catch (e: Exception) {
                 update("Reconnecting… (${e.message?.take(60)})")
                 delay(backoff)

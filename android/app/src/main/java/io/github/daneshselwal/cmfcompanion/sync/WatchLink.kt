@@ -263,6 +263,7 @@ object WatchLink {
                     s.lastWeatherSent = 0
                     AppLog.add("weather not sent: " + io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher.lastProblem)
                 } else {
+                    lastWeather = w; lastWeatherFetch = now; resends = 0
                     sendWeather(w)
                 }
             } catch (e: Exception) {
@@ -270,6 +271,39 @@ object WatchLink {
                 AppLog.add("weather failed: ${e.message}")
             }
         }
+    }
+
+    @Volatile private var lastWeather: WeatherNow? = null
+    @Volatile private var lastWeatherFetch = 0L
+    @Volatile private var resends = 0
+
+    /**
+     * Every minute (boss's wish, 11 Dec): the watch forgets its weather when it restarts, and the face
+     * then shows no temperature. So the last weather goes to the watch every minute (a small, silent
+     * message); it is fetched fresh from the internet every 15 minutes, as the weather service updates
+     * no faster than that.
+     */
+    suspend fun weatherTick() {
+        if (!WatchSettings(app).weatherEnabled) return
+        val now = System.currentTimeMillis() / 1000
+        var w = lastWeather
+        if (w == null || now - lastWeatherFetch >= 15 * 60) {
+            val fresh = try {
+                io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher.fetch(app)
+            } catch (e: Exception) { AppLog.add("weather failed: ${e.message}"); null }
+            if (fresh != null) {
+                if (w != null) AppLog.add("weather re-sent every minute: $resends times since the last fetch")
+                w = fresh; lastWeather = fresh; lastWeatherFetch = now; resends = 0
+                WatchSettings(app).lastWeatherSent = now
+                sendWeather(fresh)
+                return
+            } else if (w == null) {
+                AppLog.add("weather not sent: " + io.github.daneshselwal.cmfcompanion.phone.WeatherFetcher.lastProblem)
+                return
+            }
+        }
+        use { c -> c.send(Cmd.WEATHER_SET_1, Features.weather(w!!, now)) }
+        resends++
     }
 
     suspend fun sendWeather(w: WeatherNow) = use { c ->
