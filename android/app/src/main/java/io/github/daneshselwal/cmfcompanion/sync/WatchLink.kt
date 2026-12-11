@@ -179,7 +179,9 @@ object WatchLink {
         AppLog.add("battery ${b?.level ?: "unknown"}%, firmware $fw")
         rememberFaceList(c)
         MediaBridge.push(app, force = true)
-        weatherIfStale()
+        // Always on a new link: a watch restart wipes its weather, and the face then shows no temperature
+        // until the next hourly update (11 Dec: restart 10:45, last weather 10:20, face blank).
+        weatherIfStale(force = true)
     }
 
     /** Store the watch's installed-face list (0xA055) if it sent one on this link. */
@@ -246,7 +248,7 @@ object WatchLink {
     /** Apply changed settings now if connected (otherwise on the next connection). */
     fun settingsChanged() = post("settings", connectIfNeeded = false) { pushSettings(it, force = false) }
 
-    /** After connecting: send weather if it is on and the last update is over an hour old. */
+    /** Send weather if it is on and the last update is over an hour old (force: send now regardless). */
     fun weatherIfStale(force: Boolean = false) {
         val s = WatchSettings(app)
         if (!s.weatherEnabled) return
