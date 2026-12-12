@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-label="Wristlore">
+  <rect x="44" y="4" width="40" height="120" rx="11" fill="#8B8F98"/>
+  <rect x="105" y="55" width="10" height="18" rx="4.5" fill="#8B8F98"/>
+  <circle cx="64" cy="64" r="42" fill="#15161A"/>
+  <path d="M26 50H42L52.5 81L64 55L75.5 81L86 50H102" fill="none" stroke="#FF6A1A" stroke-width="7.5" stroke-linejoin="round"/>
+  <circle cx="64" cy="64" r="42.75" fill="none" stroke="#F5F2EC" stroke-width="6.5"/>
+</svg>

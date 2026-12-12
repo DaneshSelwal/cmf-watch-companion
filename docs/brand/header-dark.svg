@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 631 128" role="img" aria-label="Wristlore">
+  <rect x="44" y="4" width="40" height="120" rx="11" fill="#8B8F98"/>
+  <rect x="105" y="55" width="10" height="18" rx="4.5" fill="#8B8F98"/>
+  <circle cx="64" cy="64" r="42" fill="#15161A"/>
+  <path d="M26 50H42L52.5 81L64 55L75.5 81L86 50H102" fill="none" stroke="#FF6A1A" stroke-width="7.5" stroke-linejoin="round"/>
+  <circle cx="64" cy="64" r="42.75" fill="none" stroke="#F5F2EC" stroke-width="6.5"/>
+  <g transform="translate(156 92) scale(1)" fill="none" stroke="#F5F2EC" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+    <path transform="translate(0 0)" d="M0-56L15 0L30-42L45 0L60-56"/>
+    <path transform="translate(84 0)" d="M0 0V-56M0-30C0-47 10-57 26-56"/>
+    <path transform="translate(130 0)" d="M0 0V-56M0-80V-79.9"/>
+    <path transform="translate(154 0)" d="M35-46C31-53 25-56 18-56C8-56 2-50 2-42.500C2-33 10-31 18-29C28-26.500 36-24 36-14.500C36-5 28 0 18 0C9 0 3-4 0-11"/>
+    <path transform="translate(208 0)" d="M12-76V-17C12-5 18 0 30 0M0-56H29"/>
+    <path transform="translate(262 0)" d="M0 0V-84"/>
+    <path transform="translate(286 0)" d="M28-56A28 28 0 1 0 28 0A28 28 0 1 0 28-56"/>
+    <path transform="translate(366 0)" d="M0 0V-56M0-30C0-47 10-57 26-56"/>
+    <path transform="translate(409 0)" d="M2-28H56A28 28 0 1 0 49-9.500"/>
+  </g>
+</svg>
